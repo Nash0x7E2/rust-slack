@@ -280,8 +280,7 @@ mod tests {
     fn sample_channel(id: &str, name: &str, workspace_id: &str) -> SlackChannel {
         SlackChannel {
             id: id.into(),
-            cid: format!("messaging:{id}"),
-            channel_type: "messaging".into(),
+            cid: format!("slack:{id}"),
             workspace_id: workspace_id.into(),
             kind: ChannelKind::Public,
             name: name.into(),
@@ -294,7 +293,6 @@ mod tests {
             messages: Vec::new(),
             threads: HashMap::new(),
             canvas: CanvasDoc::default_for(name),
-            active_huddle_users: Vec::new(),
         }
     }
 

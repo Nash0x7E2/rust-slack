@@ -6,7 +6,7 @@ use gpui::{
 /// Event emitted by `SlackTextInput` when the user edits text or presses Enter.
 #[derive(Debug, Clone)]
 pub enum TextInputEvent {
-    Changed(String),
+    Changed,
     Submitted(String),
     Escape,
 }
@@ -67,8 +67,7 @@ impl SlackTextInput {
     pub fn set_value(&mut self, value: String, cx: &mut Context<Self>) {
         self.cursor_byte = value.len();
         self.value = value;
-        let text = self.value.clone();
-        cx.emit(TextInputEvent::Changed(text));
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
     }
 
@@ -77,8 +76,7 @@ impl SlackTextInput {
             self.value.truncate(start_byte);
             self.value.push_str(replacement);
             self.cursor_byte = self.value.len();
-            let text = self.value.clone();
-            cx.emit(TextInputEvent::Changed(text));
+            cx.emit(TextInputEvent::Changed);
             cx.notify();
         }
     }
@@ -87,8 +85,7 @@ impl SlackTextInput {
         let idx = self.cursor_byte.min(self.value.len());
         self.value.insert_str(idx, s);
         self.cursor_byte = idx + s.len();
-        let text = self.value.clone();
-        cx.emit(TextInputEvent::Changed(text));
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
     }
 
@@ -127,7 +124,7 @@ impl SlackTextInput {
                 "backspace" => {
                     self.value.clear();
                     self.cursor_byte = 0;
-                    cx.emit(TextInputEvent::Changed(String::new()));
+                    cx.emit(TextInputEvent::Changed);
                     cx.notify();
                     cx.stop_propagation();
                     return;
@@ -160,8 +157,7 @@ impl SlackTextInput {
                     let prev = prev_char_boundary(&self.value, self.cursor_byte);
                     self.value.drain(prev..self.cursor_byte);
                     self.cursor_byte = prev;
-                    let text = self.value.clone();
-                    cx.emit(TextInputEvent::Changed(text));
+                    cx.emit(TextInputEvent::Changed);
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -170,8 +166,7 @@ impl SlackTextInput {
                 if self.cursor_byte < self.value.len() {
                     let next = next_char_boundary(&self.value, self.cursor_byte);
                     self.value.drain(self.cursor_byte..next);
-                    let text = self.value.clone();
-                    cx.emit(TextInputEvent::Changed(text));
+                    cx.emit(TextInputEvent::Changed);
                     cx.notify();
                 }
                 cx.stop_propagation();

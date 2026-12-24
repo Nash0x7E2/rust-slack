@@ -120,7 +120,7 @@ def measure_slack() -> tuple[dict, bool]:
 def measure_fast_slack_idle() -> tuple[dict, float]:
     t0 = time.perf_counter()
     proc = subprocess.Popen(
-        [str(FAST_SLACK_BIN), "--profile", "alice"],
+        [str(FAST_SLACK_BIN)],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -150,7 +150,7 @@ def measure_fast_slack_idle() -> tuple[dict, float]:
 
 def measure_fast_slack_scroll_120hz() -> dict:
     try:
-        proc = run([str(FAST_SLACK_BIN), "--profile", "alice", "--bench-scroll"], cwd=ROOT, timeout=20)
+        proc = run([str(FAST_SLACK_BIN), "--bench-scroll"], cwd=ROOT, timeout=20)
         combined = proc.stdout + "\n" + proc.stderr
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout.decode("utf-8", "ignore") if isinstance(exc.stdout, bytes) else (exc.stdout or "")

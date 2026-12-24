@@ -140,35 +140,6 @@ impl SlackApp {
                                         cx,
                                     ))
                                     .child(v_divider(t.border_subtle).mx_0p5())
-                                    .child(
-                                        icon_btn(
-                                            "comp-video",
-                                            "icons/video.svg",
-                                            28.0,
-                                            15.0,
-                                            4.0,
-                                            t.text_secondary,
-                                            t.surface_hover,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_huddle_for_active_channel(cx);
-                                        })),
-                                    )
-                                    .child(
-                                        icon_btn(
-                                            "comp-mic",
-                                            "icons/mic.svg",
-                                            28.0,
-                                            15.0,
-                                            4.0,
-                                            t.text_secondary,
-                                            t.surface_hover,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_huddle_for_active_channel(cx);
-                                        })),
-                                    )
-                                    .child(v_divider(t.border_subtle).mx_0p5())
                                     .child(self.composer_icon_btn(
                                         "comp-slash",
                                         "icons/slash.svg",

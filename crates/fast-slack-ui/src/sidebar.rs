@@ -1,7 +1,6 @@
-use crate::app::{NavTab, RightPane, SlackApp};
+use crate::app::{NavTab, SlackApp};
 use crate::components::{icon_btn, mono_icon, user_avatar};
-use fast_slack_core::{BackendCommand, ChannelKind, SlackChannel};
-use fast_slack_huddle::HuddleSnapshot;
+use fast_slack_core::{ChannelKind, SlackChannel};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 impl SlackApp {
@@ -204,15 +203,6 @@ impl SlackApp {
                             },
                         ))
                         .child(self.sidebar_quick_link(
-                            "ql-huddles",
-                            "icons/headphones.svg",
-                            "Huddles",
-                            cx,
-                            |this, cx| {
-                                this.toggle_huddle_for_active_channel(cx);
-                            },
-                        ))
-                        .child(self.sidebar_quick_link(
                             "ql-drafts",
                             "icons/send-draft.svg",
                             "Drafts & sent",
@@ -311,10 +301,6 @@ impl SlackApp {
                     ))
                     .children(dm_rows),
             )
-            // Pinned bottom Slack Huddle Mini-Bar (sleek dark surface with monochrome icon controls)
-            .when_some(self.active_huddle.as_ref(), |d, huddle| {
-                d.child(self.render_sidebar_huddle_bar(huddle, cx))
-            })
     }
 
     fn sidebar_quick_link(
@@ -394,11 +380,6 @@ impl SlackApp {
         let has_unread = ch.unread_count > 0 && !is_active;
         // Slack shows red count pill on DMs/mentions; regular channels use bold white text only
         let show_red_pill = has_unread && ch.kind == ChannelKind::Dm;
-        let has_huddle = !ch.active_huddle_users.is_empty()
-            || self
-                .active_huddle
-                .as_ref()
-                .is_some_and(|h| h.channel_id == ch.id);
         let cid = ch.id.clone();
 
         let peer_profile = ch
@@ -504,9 +485,6 @@ impl SlackApp {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .when(has_huddle, |d| {
-                        d.child(mono_icon("icons/headphones.svg", 14.0, t.presence_green))
-                    })
                     .when(show_red_pill, |d| {
                         d.child(
                             div()
@@ -524,175 +502,5 @@ impl SlackApp {
                         )
                     }),
             )
-    }
-
-    fn render_sidebar_huddle_bar(
-        &self,
-        huddle: &HuddleSnapshot,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let t = self.theme;
-        let ch_name = self
-            .channels
-            .iter()
-            .find(|c| c.id == huddle.channel_id)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| huddle.channel_id.clone());
-        let max_level = huddle
-            .participants
-            .iter()
-            .map(|p| p.audio_level)
-            .fold(0.0f32, f32::max);
-        let speaking = max_level > 0.01;
-
-        div()
-            .m_2()
-            .p_2p5()
-            .rounded(px(8.0))
-            .bg(t.huddle_card_bg)
-            .border_1()
-            .border_color(t.huddle_card_border)
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .child(
-                div()
-                    .id("huddle-open-stage")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.right_pane = RightPane::Huddle;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .size(px(28.0))
-                                    .rounded(px(6.0))
-                                    .bg(rgba(0x2BAC762E))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(mono_icon(
-                                        "icons/headphones.svg",
-                                        15.0,
-                                        t.presence_green,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(0xFFFFFF))
-                                            .child(ch_name),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(t.presence_green)
-                                            .child(format!(
-                                                "{} in huddle · {}",
-                                                huddle.participants.len(),
-                                                if speaking { "Speaking" } else { "Stream SFU" }
-                                            )),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .child(self.huddle_icon_btn(
-                        "mini-mic",
-                        if huddle.mic_muted {
-                            "icons/mic-off.svg"
-                        } else {
-                            "icons/mic.svg"
-                        },
-                        huddle.mic_muted,
-                        false,
-                        cx,
-                        BackendCommand::ToggleHuddleMic,
-                    ))
-                    .child(self.huddle_icon_btn(
-                        "mini-deaf",
-                        if huddle.deafened {
-                            "icons/volume-off.svg"
-                        } else {
-                            "icons/volume.svg"
-                        },
-                        huddle.deafened,
-                        false,
-                        cx,
-                        BackendCommand::ToggleHuddleDeafen,
-                    ))
-                    .child(self.huddle_icon_btn(
-                        "mini-cam",
-                        "icons/video.svg",
-                        huddle.camera_enabled,
-                        false,
-                        cx,
-                        BackendCommand::ToggleHuddleCamera,
-                    ))
-                    .child(self.huddle_icon_btn(
-                        "huddle-leave-mini",
-                        "icons/phone-off.svg",
-                        false,
-                        true,
-                        cx,
-                        BackendCommand::LeaveHuddle,
-                    )),
-            )
-    }
-
-    fn huddle_icon_btn(
-        &self,
-        id: &'static str,
-        icon_path: &'static str,
-        active: bool,
-        danger: bool,
-        cx: &mut Context<Self>,
-        cmd: BackendCommand,
-    ) -> impl IntoElement {
-        div()
-            .id(id)
-            .flex_1()
-            .h(px(32.0))
-            .rounded(px(6.0))
-            .bg(if danger {
-                rgb(0xCD2553)
-            } else if active {
-                rgba(0xFFFFFF2E)
-            } else {
-                rgba(0xFFFFFF12)
-            })
-            .hover(|s| {
-                s.bg(if danger {
-                    rgb(0xE01E5A)
-                } else {
-                    rgba(0xFFFFFF24)
-                })
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, _| {
-                this.backend.send(cmd.clone());
-            }))
-            .child(mono_icon(icon_path, 15.0, rgb(0xFFFFFF)))
     }
 }

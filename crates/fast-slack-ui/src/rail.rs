@@ -383,7 +383,7 @@ impl SlackApp {
     pub fn render_profile_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let me = self.current_user_profile();
-        let active_uid = self.current_user_id.as_str();
+        let is_bot = self.is_bot_mode;
 
         div()
             .id("profile-popover-backdrop")
@@ -439,7 +439,11 @@ impl SlackApp {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(t.text_muted)
-                                            .child(format!("{} {}", me.status_emoji, me.status_text)),
+                                            .child(if me.status_text.is_empty() {
+                                                format!("@{}", me.handle)
+                                            } else {
+                                                format!("{} {}", me.status_emoji, me.status_text)
+                                            }),
                                     ),
                             ),
                     )
@@ -451,21 +455,27 @@ impl SlackApp {
                             .text_size(px(11.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(t.text_muted)
-                            .child("SWITCH CLIENT PROFILE"),
+                            .child("SLACK TOKEN IDENTITY"),
                     )
                     .children(
                         [
-                            ("neevash", "Neevash", "Building @stream_agents"),
-                            ("deven", "Deven Joshi", "Developer Relations Lead"),
-                            ("alice", "Alice Chen", "Staff Systems Engineer"),
-                            ("bob", "Bob Martinez", "Principal Designer"),
+                            (
+                                fast_slack_core::SlackTokenMode::User,
+                                "User Token (xoxp)",
+                                "Post & read as your Slack account",
+                                !is_bot,
+                            ),
+                            (
+                                fast_slack_core::SlackTokenMode::Bot,
+                                "Bot Token (xoxb)",
+                                "Post as the Slack App bot",
+                                is_bot,
+                            ),
                         ]
                         .into_iter()
-                        .map(|(uid, name, role)| {
-                            let uid_s = uid.to_string();
-                            let selected = uid == active_uid;
+                        .map(|(mode, name, desc, selected)| {
                             div()
-                                .id(SharedString::from(format!("prof-switch-{uid}")))
+                                .id(SharedString::from(format!("prof-mode-{mode:?}")))
                                 .px_3()
                                 .py_1p5()
                                 .flex()
@@ -474,7 +484,7 @@ impl SlackApp {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t.surface_hover))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.switch_profile(uid_s.clone(), cx);
+                                    this.switch_token_mode(mode, cx);
                                 }))
                                 .child(
                                     div()
@@ -490,7 +500,7 @@ impl SlackApp {
                                             div()
                                                 .text_size(px(12.0))
                                                 .text_color(t.text_muted)
-                                                .child(role),
+                                                .child(desc),
                                         ),
                                 )
                                 .when(selected, |d| {

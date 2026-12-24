@@ -16,31 +16,6 @@ impl SlackApp {
     ) -> impl IntoElement {
         let t = self.theme;
         let ch = self.active_channel();
-        let in_this_huddle = self
-            .active_huddle
-            .as_ref()
-            .is_some_and(|h| h.channel_id == self.active_channel_id);
-
-        let typing_label = self
-            .typing_users
-            .get(&self.active_channel_id)
-            .filter(|set| !set.is_empty())
-            .map(|set| {
-                let names: Vec<&str> = set
-                    .iter()
-                    .map(|uid| {
-                        self.users
-                            .get(uid)
-                            .map(|u| u.name.as_str())
-                            .unwrap_or(uid.as_str())
-                    })
-                    .collect();
-                if names.len() == 1 {
-                    format!("{} is typing…", names[0])
-                } else {
-                    format!("{} are typing…", names.join(", "))
-                }
-            });
 
         div()
             .flex_1()
@@ -50,14 +25,9 @@ impl SlackApp {
             .flex()
             .flex_col()
             // 1. Channel / DM Header (49px, Slack IA4 layout)
-            .child(self.render_channel_header(ch, in_this_huddle, cx))
+            .child(self.render_channel_header(ch, cx))
             // 2. Signature Slack IA4 36px Channel Tabs / Bookmarks Bar
             .child(self.render_channel_tabs(cx))
-            // Optional active-huddle banner when peer started a huddle in this channel
-            .when_some(
-                ch.filter(|c| !c.active_huddle_users.is_empty() && !in_this_huddle),
-                |d, c| d.child(self.render_huddle_banner(c, cx)),
-            )
             // Optional error banner with dismiss button
             .when_some(self.status_error.as_deref(), |d, err| {
                 d.child(
@@ -94,19 +64,7 @@ impl SlackApp {
             })
             // 3. Scrollable Message Feed
             .child(self.render_feed_scroll(ch, cx))
-            // 4. Typing indicator strip
-            .child(
-                div()
-                    .h(px(20.0))
-                    .flex_none()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.0))
-                    .text_color(t.text_muted)
-                    .child(typing_label.unwrap_or_default()),
-            )
-            // 5. Join Channel Bar (when previewing an unjoined public channel) OR Composer Card
+            // 4. Join Channel Bar (when previewing an unjoined public channel) OR Composer Card
             .child(if ch.is_some_and(|c| !c.is_member && c.kind == ChannelKind::Public) {
                 let ch_name = ch.map(|c| c.name.clone()).unwrap_or_default();
                 div()
@@ -165,7 +123,6 @@ impl SlackApp {
     fn render_channel_header(
         &self,
         ch: Option<&SlackChannel>,
-        in_this_huddle: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
@@ -299,45 +256,6 @@ impl SlackApp {
                                 ),
                         )
                     })
-                    // Clean borderless Huddle [🎧 ▾] button (green tint when live)
-                    .child(
-                        div()
-                            .id("header-huddle-btn")
-                            .h(px(28.0))
-                            .px_2()
-                            .rounded(px(6.0))
-                            .bg(if in_this_huddle {
-                                rgba(0x2BAC7624)
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.surface_hover))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_huddle_for_active_channel(cx);
-                            }))
-                            .child(mono_icon(
-                                "icons/headphones.svg",
-                                16.0,
-                                if in_this_huddle {
-                                    t.presence_green
-                                } else {
-                                    t.text_secondary
-                                },
-                            ))
-                            .child(mono_icon(
-                                "icons/chevron-down.svg",
-                                11.0,
-                                if in_this_huddle {
-                                    t.presence_green
-                                } else {
-                                    t.text_muted
-                                },
-                            )),
-                    )
                     .child(
                         icon_btn(
                             "header-bell-btn",
@@ -439,54 +357,6 @@ impl SlackApp {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_quick_switcher(window, cx);
                 })),
-            )
-    }
-
-    fn render_huddle_banner(
-        &self,
-        ch: &SlackChannel,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let t = self.theme;
-        let names = ch.active_huddle_users.join(", ");
-        div()
-            .px_5()
-            .py_2()
-            .bg(rgba(0x2BAC761E))
-            .border_b_1()
-            .border_color(rgba(0x2BAC7655))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(mono_icon("icons/headphones.svg", 15.0, t.presence_green))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_primary)
-                            .child(format!("Live Huddle active with {names}")),
-                    ),
-            )
-            .child(
-                div()
-                    .id("banner-join-huddle")
-                    .px_3()
-                    .py_1()
-                    .rounded(px(6.0))
-                    .bg(t.presence_green)
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(0xFFFFFF))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_huddle_for_active_channel(cx);
-                    }))
-                    .child("Join Huddle"),
             )
     }
 
@@ -839,92 +709,6 @@ impl SlackApp {
                                                     this.submit_edit_message(txt, cx);
                                                 }))
                                                 .child("Save Changes"),
-                                        ),
-                                )
-                                .into_any_element()
-                        } else if let Some(meta) = msg.text.strip_prefix("[huddle]") {
-                            let details = meta.trim().to_string();
-                            div()
-                                .mt_1()
-                                .max_w(px(380.0))
-                                .px_3()
-                                .py_2p5()
-                                .rounded(px(10.0))
-                                .bg(t.surface_bg)
-                                .border_1()
-                                .border_color(t.border)
-                                .flex()
-                                .items_center()
-                                .gap_2p5()
-                                .child(
-                                    div()
-                                        .size(px(34.0))
-                                        .flex_none()
-                                        .rounded(px(8.0))
-                                        .bg(rgba(0x2BAC7624))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(mono_icon(
-                                            "icons/headphones.svg",
-                                            17.0,
-                                            t.presence_green,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_size(px(14.0))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(t.text_primary)
-                                                .child("A huddle happened"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(t.text_muted)
-                                                .child(details),
-                                        ),
-                                )
-                                .into_any_element()
-                        } else if msg.text.contains("[image:bench_trace.png]") {
-                            let clean_text = msg
-                                .text
-                                .replace("[image:bench_trace.png]", "")
-                                .trim()
-                                .to_string();
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap_1p5()
-                                .when(!clean_text.is_empty(), |d| {
-                                    d.child(render_slack_markdown(&clean_text, &md_ctx, t))
-                                })
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(t.text_muted)
-                                        .child("m4_pro_memory_trace.png  (44 KB) ▾"),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(360.0))
-                                        .h(px(199.0))
-                                        .rounded(px(8.0))
-                                        .overflow_hidden()
-                                        .border_1()
-                                        .border_color(t.border)
-                                        .bg(rgb(0x161922))
-                                        .child(
-                                            img("attachments/bench_trace.png")
-                                                .size_full()
-                                                .rounded(px(8.0))
-                                                .object_fit(ObjectFit::Contain),
                                         ),
                                 )
                                 .into_any_element()

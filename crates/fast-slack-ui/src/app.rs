@@ -2,11 +2,10 @@ use crate::assets::register_dynamic_asset;
 use crate::text_input::{SlackTextInput, TextInputEvent};
 use crate::theme::SlackTheme;
 use fast_slack_core::{
-    BackendCommand, BackendConfig, BackendHandle, BackendUpdate, CanvasBlock, ChannelKind,
-    EmojiCategory, EmojiSkinTone, MessageReaction, SlackChannel, SlackMessage, UserProfile,
-    WorkspaceInfo, spawn_backend_with_config,
+    BackendCommand, BackendHandle, BackendUpdate, CanvasBlock, ChannelKind, EmojiCategory,
+    EmojiSkinTone, MessageReaction, SlackChannel, SlackMessage, SlackTokenMode, UserProfile,
+    WorkspaceInfo, spawn_backend,
 };
-use fast_slack_huddle::HuddleSnapshot;
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Window, div, prelude::*,
     px,
@@ -28,7 +27,6 @@ pub enum RightPane {
     None,
     Thread(String), // parent message id
     Canvas,
-    Huddle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +47,7 @@ pub struct SlackApp {
     // Identity & connection
     pub current_user_id: String,
     pub connection_id: Option<String>,
+    pub is_bot_mode: bool,
     pub status_error: Option<String>,
 
     // Workspaces & navigation
@@ -85,8 +84,6 @@ pub struct SlackApp {
     pub users: HashMap<String, UserProfile>,
     pub channels: Vec<SlackChannel>,
     pub custom_emojis: HashMap<String, String>,
-    pub typing_users: HashMap<String, HashSet<String>>, // channel_id -> user_ids
-    pub active_huddle: Option<HuddleSnapshot>,
 
     // Inputs & scroll handles
     pub composer_input: Entity<SlackTextInput>,
@@ -99,9 +96,6 @@ pub struct SlackApp {
     pub feed_scroll: ScrollHandle,
     pub sidebar_scroll: ScrollHandle,
 
-    // Typing debounce
-    last_typing_sent: Option<Instant>,
-
     // Lightweight 120Hz frame-time telemetry
     last_frame_at: Option<Instant>,
     pub frame_times_ms: VecDeque<f64>,
@@ -110,14 +104,13 @@ pub struct SlackApp {
 
 impl SlackApp {
     pub fn new(
-        initial_user_id: String,
-        backend_config: BackendConfig,
+        token_mode: SlackTokenMode,
+        trace_wire: bool,
         bench_scroll: bool,
         demo_send: Option<(u64, String)>,
-        demo_tour: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let backend = spawn_backend_with_config(backend_config);
+        let backend = spawn_backend(token_mode, trace_wire);
         let focus_handle = cx.focus_handle();
 
         let composer_input =
@@ -136,11 +129,7 @@ impl SlackApp {
         cx.subscribe(&composer_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
             match ev {
                 TextInputEvent::Submitted(text) => this.send_channel_message(text.clone(), cx),
-                TextInputEvent::Changed(text) => {
-                    if !text.is_empty() {
-                        this.maybe_send_typing();
-                    }
-                }
+                TextInputEvent::Changed => cx.notify(),
                 TextInputEvent::Escape => {}
             }
         })
@@ -162,7 +151,7 @@ impl SlackApp {
 
         cx.subscribe(&switcher_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
             match ev {
-                TextInputEvent::Changed(_) => cx.notify(),
+                TextInputEvent::Changed => cx.notify(),
                 TextInputEvent::Escape => this.close_quick_switcher(cx),
                 TextInputEvent::Submitted(query) => {
                     if let Some(ch_id) = this.first_matching_channel(query) {
@@ -176,7 +165,7 @@ impl SlackApp {
 
         cx.subscribe(&emoji_search_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
             match ev {
-                TextInputEvent::Changed(_) => cx.notify(),
+                TextInputEvent::Changed => cx.notify(),
                 TextInputEvent::Escape => this.close_emoji_picker(cx),
                 TextInputEvent::Submitted(_) => {}
             }
@@ -187,7 +176,7 @@ impl SlackApp {
             match ev {
                 TextInputEvent::Submitted(text) => this.submit_edit_message(text.clone(), cx),
                 TextInputEvent::Escape => this.cancel_editing_message(cx),
-                TextInputEvent::Changed(_) => cx.notify(),
+                TextInputEvent::Changed => cx.notify(),
             }
         })
         .detach();
@@ -196,7 +185,7 @@ impl SlackApp {
             match ev {
                 TextInputEvent::Submitted(name) => this.submit_create_channel(name.clone(), cx),
                 TextInputEvent::Escape => this.close_create_channel_modal(cx),
-                TextInputEvent::Changed(_) => cx.notify(),
+                TextInputEvent::Changed => cx.notify(),
             }
         })
         .detach();
@@ -254,127 +243,6 @@ impl SlackApp {
             .detach();
         }
 
-        // Optional `--demo-tour`: populates rich multi-screen DM history and drives aggressive
-        // macOS-style 120Hz momentum flicks (high velocity + exponential deceleration) to
-        // demonstrate zero-stutter native Metal scrolling.
-        if demo_tour {
-            cx.spawn(async move |this, cx| {
-                // Wait for initial WSS hydration
-                cx.background_executor().timer(Duration::from_millis(2200)).await;
-
-                // Prepend believable earlier conversation history so there is ~3,600px of dense
-                // scrollable content (avatars, markdown, code pills, mentions, reactions) while
-                // preserving the real bottom messages (Huddle card + Activity Monitor snapshot).
-                let _ = this.update(cx, |app, cx| {
-                    if let Some(ch) = app.channels.iter_mut().find(|c| c.id == app.active_channel_id) {
-                        let sample_history: &[(&str, &str, &str, &str)] = &[
-                            ("deven", "9:12 AM", "Yesterday", "Morning! Just kicked off the native Rust prototype — evaluating `gpui` vs iced vs egui for macOS Metal."),
-                            ("neevash", "9:14 AM", "Yesterday", "Definitely `gpui` — direct Metal shaders + CoreText means zero WebViews and true 120Hz ProMotion frame pacing."),
-                            ("deven", "9:19 AM", "Yesterday", "Wired up `stream-chat-rs` over `/api/v2/connect` WSS. Auth handshake + channel watch are coming back in **<35ms**."),
-                            ("neevash", "9:22 AM", "Yesterday", "Nice! Make sure timestamps handle both ISO-8601 strings and Unix nanosecond ints from the WS `connection.ok` payload."),
-                            ("deven", "9:31 AM", "Yesterday", "Good catch — added a custom serde deserializer in `crates/stream-chat-rs/src/models.rs` with full unit tests."),
-                            ("neevash", "9:45 AM", "Yesterday", "Just profiled the release binary with `otool -L`: links only 20 native macOS frameworks (`Metal`, `CoreText`, `CoreAudio`, `AppKit`). **0 WebKit libs**."),
-                            ("deven", "10:02 AM", "Yesterday", "Matched the #design color tokens from live Slack Desktop 4.53: `#131E4F` top bar, `#131A38` sidebar, `#3950A7` active pill."),
-                            ("neevash", "10:15 AM", "Yesterday", "Ported all 40 monochrome SVG icons into `SlackAssets` via `include_bytes!` — zero runtime disk I/O on cold start."),
-                            ("deven", "10:28 AM", "Yesterday", "Huddles audio pipeline is compiling cleanly with `getstream 0.2.1` + `cpal` CoreAudio + lock-free `ringbuf` SPSC queues."),
-                            ("neevash", "10:41 AM", "Yesterday", "Zero heap allocations on the real-time audio callback thread. Tested a 2-client voice call across us-east SFU — crystal clear."),
-                            ("deven", "11:05 AM", "Yesterday", "Added inline Slack markdown rendering: `**bold**`, `` `code` `` coral pills, `@mentions`, and `#channel` badges with proper line wrapping."),
-                            ("neevash", "11:18 AM", "Yesterday", "Also built `Cmd+K` Quick Switcher so jumping between #general, #engineering, #project-nitro, and Rust OSS is instant."),
-                            ("deven", "11:44 AM", "Yesterday", "Canvas right-pane is synced live over `channel.updated` — clicking checkboxes updates both windows in real time."),
-                            ("neevash", "12:10 PM", "Yesterday", "Ran `cargo clippy --workspace --all-targets -- -D warnings` — **0 warnings**, 21/21 unit tests green 🦀"),
-                            ("deven", "1:20 PM", "Yesterday", "Just checked `footprint` vs `/Applications/Slack.app`: **58 MB** physical RAM vs **579 MB** across Slack's 7 Helper processes."),
-                            ("neevash", "1:24 PM", "Yesterday", "And total RSS is **70.5 MB** vs **1,172.4 MB** — **16.6× lower** memory and `0.0%` idle CPU!"),
-                            ("deven", "2:05 PM", "Yesterday", "Cold start is ridiculous too: first Metal frame paints in **50ms**, full workspace hydrated in **0.90s** vs **2.95s** on Electron."),
-                            ("neevash", "2:18 PM", "Yesterday", "Bundled our X profile photos directly into `SlackAssets` so `gpui::img` renders them at full Retina crispness with zero network stall."),
-                            ("deven", "3:02 PM", "Yesterday", "Let's test aggressive trackpad flick scrolling at 120Hz — zero blank frames, zero DOM layout thrash, zero GC pauses."),
-                            ("neevash", "3:15 PM", "Yesterday", "Ready whenever you are @deven — fire up the benchmark recorder and let's capture this side by side 🚀"),
-                        ];
-                        let mut synthetic = Vec::with_capacity(sample_history.len());
-                        for (idx, (uid, time, date, body)) in sample_history.iter().enumerate() {
-                            let (name, init, col) = if *uid == "neevash" {
-                                ("Neevash", "NV", 0x1E3A8A)
-                            } else {
-                                ("Deven Joshi", "DJ", 0x0F766E)
-                            };
-                            synthetic.push(SlackMessage {
-                                id: format!("tour-hist-{idx}"),
-                                channel_id: ch.id.clone(),
-                                user_id: (*uid).to_string(),
-                                author_name: name.to_string(),
-                                author_initials: init.to_string(),
-                                author_color: col,
-                                text: (*body).to_string(),
-                                timestamp_iso: String::new(),
-                                display_time: (*time).to_string(),
-                                date_label: (*date).to_string(),
-                                parent_id: None,
-                                reply_count: 0,
-                                reactions: Vec::new(),
-                                files: Vec::new(),
-                                edited: false,
-                                pending: false,
-                            });
-                        }
-                        synthetic.append(&mut ch.messages);
-                        ch.messages = synthetic;
-                    }
-                    app.feed_scroll.scroll_to_bottom();
-                    cx.notify();
-                });
-
-                // Wait a brief moment for layout to compute full max_offset at bottom
-                cx.background_executor().timer(Duration::from_millis(350)).await;
-
-                let bottom_y: f32 = this
-                    .read_with(cx, |app, _| {
-                        let y: f32 = app.feed_scroll.offset().y.into();
-                        if y < -100.0 { y } else { -2400.0 }
-                    })
-                    .unwrap_or(-2400.0);
-
-                // Helper closure-like async step runner for authentic macOS momentum flick physics
-                // Positive velocity moves offset toward 0.0 (scrolling UP through history);
-                // Negative velocity moves offset toward bottom_y (scrolling DOWN toward latest).
-                let flicks: &[(f32, f32, usize, u64)] = &[
-                    // (initial_vel_px_per_sec, friction_per_120hz_frame, max_steps, pause_after_ms)
-                    (7800.0, 0.962, 130, 120),   // 1. Hard aggressive upward flick!
-                    (9200.0, 0.960, 115, 180),   // 2. Second whip all the way to top!
-                    (-11800.0, 0.964, 150, 120), // 3. Massive fast downward whip back through history!
-                    (8600.0, 0.955, 95, 90),     // 4. Quick snappy flick back up mid-feed!
-                    (-10400.0, 0.962, 135, 300), // 5. Crisp final whip landing cleanly at bottom!
-                ];
-
-                let mut y = bottom_y;
-                let dt: f32 = 1.0 / 120.0;
-                for &(v0, decay, steps, pause_ms) in flicks {
-                    let mut vel = v0;
-                    for _ in 0..steps {
-                        y = (y + vel * dt).clamp(bottom_y, 0.0);
-                        vel *= decay;
-                        if this
-                            .update(cx, |app, cx| {
-                                app.feed_scroll.set_offset(gpui::point(px(0.0), px(y)));
-                                cx.notify();
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
-                        cx.background_executor()
-                            .timer(Duration::from_micros(8333))
-                            .await;
-                        if vel.abs() < 40.0 || (vel > 0.0 && y >= -0.5) || (vel < 0.0 && y <= bottom_y + 0.5) {
-                            break;
-                        }
-                    }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(pause_ms))
-                        .await;
-                }
-            })
-            .detach();
-        }
-
         // In `--bench-scroll` mode, drive a 120Hz scroll pump after initial layout/WSS sync
         // and report actual GPUI Render::render frame-to-frame deltas from `frame_times_ms`.
         if bench_scroll {
@@ -419,18 +287,22 @@ impl SlackApp {
             .detach();
         }
 
+        let placeholder_ws = WorkspaceInfo::placeholder();
+        let placeholder_ws_id = placeholder_ws.id.clone();
+
         Self {
             theme: SlackTheme::midnight_dark(),
             backend,
             focus_handle,
-            current_user_id: initial_user_id,
+            current_user_id: String::new(),
             connection_id: None,
+            is_bot_mode: token_mode == SlackTokenMode::Bot,
             status_error: None,
-            workspaces: WorkspaceInfo::defaults(),
-            active_workspace_id: "stream-hq".into(),
+            workspaces: vec![placeholder_ws],
+            active_workspace_id: placeholder_ws_id,
             active_nav: NavTab::Home,
-            active_channel_id: "dm-neevash-deven".into(),
-            nav_history: vec!["dm-neevash-deven".into()],
+            active_channel_id: String::new(),
+            nav_history: Vec::new(),
             nav_cursor: 0,
             workspace_menu_open: false,
             profile_menu_open: false,
@@ -449,8 +321,6 @@ impl SlackApp {
             users: HashMap::new(),
             channels: Vec::new(),
             custom_emojis: HashMap::new(),
-            typing_users: HashMap::new(),
-            active_huddle: None,
             composer_input,
             thread_input,
             canvas_input,
@@ -460,7 +330,6 @@ impl SlackApp {
             new_channel_input,
             feed_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
-            last_typing_sent: None,
             last_frame_at: None,
             frame_times_ms: VecDeque::with_capacity(240),
             bench_scroll_active: bench_scroll,
@@ -472,9 +341,11 @@ impl SlackApp {
             BackendUpdate::Connected {
                 user_id,
                 connection_id,
+                is_bot,
             } => {
                 self.current_user_id = user_id;
                 self.connection_id = Some(connection_id);
+                self.is_bot_mode = is_bot;
                 self.status_error = None;
             }
             BackendUpdate::WorkspacesUpdated(workspaces) => {
@@ -486,18 +357,22 @@ impl SlackApp {
             BackendUpdate::SyncedState { users, channels } => {
                 self.users = users;
                 self.channels = channels;
-                // Keep active channel if present, otherwise pick dm-neevash-deven, dm-alice-bob, #general, or first channel
                 if !self.channels.iter().any(|c| c.id == self.active_channel_id)
                     && let Some(first) = self
                         .channels
                         .iter()
-                        .find(|c| c.id == "dm-neevash-deven")
-                        .or_else(|| self.channels.iter().find(|c| c.id == "dm-alice-bob"))
-                        .or_else(|| self.channels.iter().find(|c| c.name == "general"))
+                        .find(|c| c.name == "general")
+                        .or_else(|| {
+                            self.channels
+                                .iter()
+                                .find(|c| c.kind == ChannelKind::Public && c.is_member)
+                        })
                         .or_else(|| self.channels.first())
                 {
                     self.active_channel_id = first.id.clone();
                     self.active_workspace_id = first.workspace_id.clone();
+                    self.nav_history = vec![first.id.clone()];
+                    self.nav_cursor = 0;
                 }
                 self.sync_composer_placeholder(cx);
                 self.feed_scroll.scroll_to_bottom();
@@ -695,40 +570,9 @@ impl SlackApp {
                     ch.threads.insert(parent_id, replies);
                 }
             }
-            BackendUpdate::TypingChanged {
-                channel_id,
-                user_id,
-                is_typing,
-            } => {
-                let entry = self.typing_users.entry(channel_id).or_default();
-                if is_typing {
-                    entry.insert(user_id);
-                } else {
-                    entry.remove(&user_id);
-                }
-            }
             BackendUpdate::PresenceChanged { user_id, online } => {
                 if let Some(u) = self.users.get_mut(&user_id) {
                     u.online = online;
-                }
-            }
-            BackendUpdate::ChannelCanvasUpdated { channel_id, canvas } => {
-                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
-                    ch.canvas = canvas;
-                }
-            }
-            BackendUpdate::ChannelHuddleUsersUpdated { channel_id, users } => {
-                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
-                    ch.active_huddle_users = users;
-                }
-            }
-            BackendUpdate::HuddleSnapshot(snap) => {
-                self.active_huddle = Some(snap);
-            }
-            BackendUpdate::HuddleLeft => {
-                self.active_huddle = None;
-                if self.right_pane == RightPane::Huddle {
-                    self.right_pane = RightPane::None;
                 }
             }
             BackendUpdate::Error(err) => {
@@ -836,17 +680,13 @@ impl SlackApp {
         }
     }
 
-    pub fn switch_profile(&mut self, user_id: String, cx: &mut Context<Self>) {
+    pub fn switch_token_mode(&mut self, mode: SlackTokenMode, cx: &mut Context<Self>) {
         self.profile_menu_open = false;
-        if user_id == self.current_user_id {
-            return;
-        }
-        self.current_user_id = user_id.clone();
         self.connection_id = None;
         self.channels.clear();
-        self.typing_users.clear();
-        self.active_huddle = None;
-        self.backend.send(BackendCommand::Connect { user_id });
+        self.active_channel_id.clear();
+        self.status_error = None;
+        self.backend.send(BackendCommand::Reconnect { mode });
         cx.notify();
     }
 
@@ -906,10 +746,6 @@ impl SlackApp {
             ch.messages.push(optimistic);
         }
 
-        self.backend.send(BackendCommand::SendTyping {
-            channel_id: channel_id.clone(),
-            is_typing: false,
-        });
         self.backend.send(BackendCommand::SendMessage {
             channel_id,
             text,
@@ -1228,11 +1064,6 @@ impl SlackApp {
             && let Some(block) = ch.canvas.blocks.get_mut(block_index)
         {
             block.checked = !block.checked;
-            let updated = ch.canvas.clone();
-            self.backend.send(BackendCommand::UpdateCanvas {
-                channel_id,
-                canvas: updated,
-            });
             cx.notify();
         }
     }
@@ -1245,42 +1076,8 @@ impl SlackApp {
                 text,
                 checked: false,
             });
-            let updated = ch.canvas.clone();
-            self.backend.send(BackendCommand::UpdateCanvas {
-                channel_id,
-                canvas: updated,
-            });
             cx.notify();
         }
-    }
-
-    pub fn toggle_huddle_for_active_channel(&mut self, cx: &mut Context<Self>) {
-        let channel_id = self.active_channel_id.clone();
-        if let Some(h) = &self.active_huddle
-            && h.channel_id == channel_id
-        {
-            self.backend.send(BackendCommand::LeaveHuddle);
-            return;
-        }
-        self.right_pane = RightPane::Huddle;
-        self.backend
-            .send(BackendCommand::StartOrJoinHuddle { channel_id });
-        cx.notify();
-    }
-
-    fn maybe_send_typing(&mut self) {
-        let now = Instant::now();
-        if self
-            .last_typing_sent
-            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(3))
-        {
-            return;
-        }
-        self.last_typing_sent = Some(now);
-        self.backend.send(BackendCommand::SendTyping {
-            channel_id: self.active_channel_id.clone(),
-            is_typing: true,
-        });
     }
 
     fn handle_global_key(
@@ -1299,14 +1096,6 @@ impl SlackApp {
                     } else {
                         self.open_quick_switcher(window, cx);
                     }
-                    cx.stop_propagation();
-                }
-                "1" => {
-                    self.select_workspace("stream-hq".into(), cx);
-                    cx.stop_propagation();
-                }
-                "2" => {
-                    self.select_workspace("rust-oss".into(), cx);
                     cx.stop_propagation();
                 }
                 "[" => {

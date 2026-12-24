@@ -10,6 +10,5 @@ path = "src/main.rs"
 [dependencies]
 chrono.workspace = true
 fast-slack-core = { path = "../fast-slack-core" }
-fast-slack-huddle = { path = "../fast-slack-huddle" }
 gpui.workspace = true
 tracing-subscriber.workspace = true

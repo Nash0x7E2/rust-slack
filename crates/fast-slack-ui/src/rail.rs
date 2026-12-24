@@ -175,9 +175,9 @@ impl SlackApp {
                             .child(
                                 div()
                                     .absolute()
-                                    .right(px(-3.0))
-                                    .bottom(px(-3.0))
-                                    .size(px(12.0))
+                                    .right(px(-2.0))
+                                    .bottom(px(-2.0))
+                                    .size(px(11.0))
                                     .rounded_full()
                                     .bg(if me.online {
                                         t.presence_green

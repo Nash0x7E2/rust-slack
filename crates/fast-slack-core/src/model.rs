@@ -192,6 +192,20 @@ impl UserProfile {
     }
 
     pub fn fallback(id: &str) -> Self {
+        if id == "USLACK" {
+            return Self {
+                id: id.to_string(),
+                name: "Slack".into(),
+                handle: "slack".into(),
+                title: "Slack".into(),
+                status_emoji: String::new(),
+                status_text: String::new(),
+                avatar_color: 0x4A154B,
+                avatar_url: None,
+                initials: "S".into(),
+                online: false,
+            };
+        }
         Self {
             id: id.to_string(),
             name: id.to_string(),
@@ -547,7 +561,7 @@ impl SlackChannel {
                 let peer_name = users
                     .get(peer_id)
                     .map(|u| u.name.clone())
-                    .unwrap_or_else(|| peer_id.clone());
+                    .unwrap_or_else(|| UserProfile::fallback(peer_id).name);
                 if peer_id == current_user_id {
                     format!("{peer_name} (you)")
                 } else {
@@ -601,7 +615,16 @@ impl SlackChannel {
         self.member_ids
             .iter()
             .find(|id| id.as_str() != current_user_id)
+            .or_else(|| self.member_ids.first())
             .map(|s| s.as_str())
+    }
+
+    pub fn is_self_dm(&self, current_user_id: &str) -> bool {
+        self.kind == ChannelKind::Dm
+            && ((!current_user_id.is_empty()
+                && self.member_ids.len() == 1
+                && self.member_ids[0] == current_user_id)
+                || self.name.ends_with(" (you)"))
     }
 }
 

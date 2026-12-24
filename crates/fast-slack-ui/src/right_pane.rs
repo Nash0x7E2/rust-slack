@@ -215,7 +215,11 @@ impl SlackApp {
                                     div()
                                         .text_size(px(13.0))
                                         .text_color(t.text_muted)
-                                        .child(format!("{} replies", replies.len())),
+                                        .child(if replies.len() == 1 {
+                                            "1 reply".to_string()
+                                        } else {
+                                            format!("{} replies", replies.len())
+                                        }),
                                 )
                                 .child(div().flex_1().h(px(1.0)).bg(t.border_subtle)),
                         )
@@ -454,11 +458,13 @@ impl SlackApp {
                                         .px_2()
                                         .py_0p5()
                                         .rounded(px(4.0))
-                                        .bg(t.mention_pill_bg)
+                                        .bg(t.surface_bg)
+                                        .border_1()
+                                        .border_color(t.border_subtle)
                                         .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t.link_blue)
-                                        .child("Live Sync"),
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.text_muted)
+                                        .child("Channel notes"),
                                 ),
                         )
                         .children(doc.blocks.iter().enumerate().map(|(ix, blk)| {

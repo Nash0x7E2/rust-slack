@@ -118,7 +118,7 @@ fn render_inline_line(
             .w_full()
             .min_w_0()
             .text_size(px(15.0))
-            .line_height(px(22.0))
+            .line_height(px(21.0))
             .text_color(t.text_primary)
             .child(plain.clone())
             .into_any_element();
@@ -220,7 +220,7 @@ fn render_inline_line(
         .flex_wrap()
         .items_baseline()
         .text_size(px(15.0))
-        .line_height(px(22.0))
+        .line_height(px(21.0))
         .text_color(t.text_primary)
         .children(children)
         .into_any_element()

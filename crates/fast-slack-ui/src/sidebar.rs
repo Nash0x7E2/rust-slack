@@ -293,10 +293,10 @@ impl SlackApp {
                         })
                         .child(div().h(px(10.0)))
                     })
-                    // Direct Messages header + `+` Group DM modal trigger
+                    // Direct Messages header + `+` Group DM modal trigger (aligned with Channels)
                     .child(
                         div()
-                            .mx_2()
+                            .pr_2()
                             .flex()
                             .items_center()
                             .justify_between()
@@ -326,7 +326,45 @@ impl SlackApp {
                                 })),
                             ),
                     )
-                    .children(dm_rows),
+                    .children(dm_rows)
+                    .when(self.dms_open, |d| {
+                        d.child(
+                            div()
+                                .id("sidebar-invite-people-row")
+                                .mx_2()
+                                .px_2p5()
+                                .h(px(28.0))
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.sidebar_hover))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_group_dm_modal(window, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(18.0))
+                                        .rounded(px(4.0))
+                                        .bg(rgba(0xFFFFFF12))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(mono_icon(
+                                            "icons/plus.svg",
+                                            12.0,
+                                            t.sidebar_text_muted,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .text_color(t.sidebar_text_muted)
+                                        .child("New message"),
+                                ),
+                        )
+                    }),
             )
     }
 
@@ -427,9 +465,11 @@ impl SlackApp {
         let show_red_pill = has_unread && ch.kind == ChannelKind::Dm;
         let cid = ch.id.clone();
 
-        let peer_profile = ch
-            .dm_peer_id(&self.current_user_id)
-            .and_then(|pid| self.users.get(pid));
+        let peer_id_opt = ch.dm_peer_id(&self.current_user_id);
+        let peer_fallback = peer_id_opt.map(fast_slack_core::UserProfile::fallback);
+        let peer_profile = peer_id_opt
+            .and_then(|pid| self.users.get(pid))
+            .or(peer_fallback.as_ref());
         let icon_color = if is_active || has_unread {
             t.sidebar_text_active
         } else {

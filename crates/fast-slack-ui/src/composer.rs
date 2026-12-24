@@ -54,17 +54,23 @@ impl SlackApp {
                     })
                     .flex()
                     .flex_col()
-                    // Grouped Formatting Toolbar (h=34px, subtle 1px vertical hairlines)
+                    // Grouped Formatting Toolbar (h=34px, subtle tint + 1px vertical hairlines)
                     .child(
                         div()
                             .h(px(34.0))
                             .px_2()
+                            .rounded_t(px(7.0))
+                            .bg(if t.is_dark {
+                                rgba(0xFFFFFF05)
+                            } else {
+                                rgba(0x00000004)
+                            })
                             .flex()
                             .items_center()
                             .gap_0p5()
-                            .child(self.fmt_text_btn("fmt-b", "B", "*", "*", true, cx))
-                            .child(self.fmt_text_btn("fmt-i", "I", "_", "_", false, cx))
-                            .child(self.fmt_text_btn("fmt-s", "S", "~", "~", false, cx))
+                            .child(self.fmt_text_btn("fmt-b", "B", "*", "*", true, false, false, cx))
+                            .child(self.fmt_text_btn("fmt-i", "I", "_", "_", false, true, false, cx))
+                            .child(self.fmt_text_btn("fmt-s", "S", "~", "~", false, false, true, cx))
                             .child(v_divider(t.border_subtle).mx_1())
                             .child(self.fmt_svg_btn(
                                 "fmt-link",
@@ -118,17 +124,15 @@ impl SlackApp {
                                     .child(
                                         div()
                                             .id("comp-aa")
-                                            .h(px(26.0))
-                                            .px_1p5()
+                                            .size(px(28.0))
                                             .rounded(px(4.0))
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
+                                            .underline()
                                             .text_color(t.text_secondary)
-                                            .border_b_1()
-                                            .border_color(t.text_muted)
                                             .cursor_pointer()
                                             .hover(|s| s.bg(t.surface_hover))
                                             .child("Aa"),
@@ -270,6 +274,7 @@ impl SlackApp {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fmt_text_btn(
         &self,
         id: &'static str,
@@ -277,6 +282,8 @@ impl SlackApp {
         prefix: &'static str,
         suffix: &'static str,
         bold: bool,
+        italic: bool,
+        strike: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
@@ -293,6 +300,8 @@ impl SlackApp {
             } else {
                 FontWeight::MEDIUM
             })
+            .when(italic, |d| d.italic())
+            .when(strike, |d| d.line_through())
             .text_color(t.text_secondary)
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover).text_color(t.text_primary))

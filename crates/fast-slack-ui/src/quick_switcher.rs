@@ -1,6 +1,6 @@
 use crate::app::SlackApp;
-use crate::components::mono_icon;
-use fast_slack_core::{ChannelKind, SlackChannel};
+use crate::components::{mono_icon, user_avatar};
+use fast_slack_core::{ChannelKind, SlackChannel, UserProfile};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 /// Pure matcher shared by Quick Switcher display and Enter-to-select submission.
@@ -131,11 +131,20 @@ impl SlackApp {
                             .pb_2()
                             .children(matches.into_iter().map(|ch| {
                                 let cid = ch.id.clone();
-                                let icon_path = match ch.kind {
-                                    ChannelKind::Public => "icons/hash.svg",
-                                    ChannelKind::Private => "icons/lock.svg",
-                                    ChannelKind::Dm => "icons/dms.svg",
-                                };
+                                let ws_label = self
+                                    .workspaces
+                                    .iter()
+                                    .find(|w| w.id == ch.workspace_id)
+                                    .map(|w| w.name.clone())
+                                    .unwrap_or_else(|| self.active_workspace().name.clone());
+                                let dm_peer = ch
+                                    .dm_peer_id(&self.current_user_id)
+                                    .map(|pid| {
+                                        self.users
+                                            .get(pid)
+                                            .cloned()
+                                            .unwrap_or_else(|| UserProfile::fallback(pid))
+                                    });
                                 div()
                                     .id(SharedString::from(format!("qs-{cid}")))
                                     .px_4()
@@ -154,7 +163,32 @@ impl SlackApp {
                                             .flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(mono_icon(icon_path, 15.0, t.text_muted))
+                                            .child(match ch.kind {
+                                                ChannelKind::Public => {
+                                                    mono_icon("icons/hash.svg", 15.0, t.text_muted)
+                                                        .into_any_element()
+                                                }
+                                                ChannelKind::Private => {
+                                                    mono_icon("icons/lock.svg", 14.0, t.text_muted)
+                                                        .into_any_element()
+                                                }
+                                                ChannelKind::Dm => {
+                                                    if let Some(peer) = dm_peer.as_ref() {
+                                                        user_avatar(
+                                                            &peer.id,
+                                                            peer.initials.clone(),
+                                                            peer.avatar_color,
+                                                            20.0,
+                                                            4.0,
+                                                            9.0,
+                                                        )
+                                                        .into_any_element()
+                                                    } else {
+                                                        mono_icon("icons/dms.svg", 15.0, t.text_muted)
+                                                            .into_any_element()
+                                                    }
+                                                }
+                                            })
                                             .child(
                                                 div()
                                                     .text_size(px(14.0))
@@ -166,7 +200,7 @@ impl SlackApp {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(t.text_muted)
-                                            .child(ch.workspace_id.clone()),
+                                            .child(ws_label),
                                     )
                             })),
                     )

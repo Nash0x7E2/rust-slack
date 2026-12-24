@@ -41,7 +41,7 @@ impl SlackApp {
             // Left: Sidebar toggle + history cluster beside search bar
             .child(
                 div()
-                    .w(px(254.0))
+                    .w(px(210.0))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -119,8 +119,8 @@ impl SlackApp {
                 div()
                     .id("global-search-bar")
                     .flex_1()
-                    .max_w(px(680.0))
-                    .min_w(px(260.0))
+                    .max_w(px(640.0))
+                    .min_w(px(180.0))
                     .h(px(28.0))
                     .px_2p5()
                     .rounded(px(6.0))
@@ -175,7 +175,8 @@ impl SlackApp {
             // Right: ConnectionStatus pill + optional Perf HUD + Help `?` icon
             .child(
                 div()
-                    .w(px(254.0))
+                    .min_w(px(140.0))
+                    .pl_2()
                     .flex_none()
                     .flex()
                     .items_center()

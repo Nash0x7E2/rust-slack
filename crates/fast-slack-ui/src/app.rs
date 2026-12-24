@@ -1619,6 +1619,9 @@ impl SlackApp {
             Some(ch) => match ch.kind {
                 ChannelKind::Public => format!("Message #{}", ch.name),
                 ChannelKind::Private => format!("Message 🔒 {}", ch.name),
+                ChannelKind::Dm if ch.is_self_dm(&self.current_user_id) => {
+                    "Jot something down".into()
+                }
                 ChannelKind::Dm => format!("Message {}", ch.name),
             },
             None => "Message...".into(),

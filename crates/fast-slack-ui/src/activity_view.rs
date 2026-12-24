@@ -371,7 +371,25 @@ pub fn render_activity_view(
                         .on_click(move |_, window, cx| {
                             cb(ch_id.clone(), msg_id.clone(), parent_id.clone(), window, cx);
                         })
-                        .child(
+                        .child(if item.kind == ActivityKind::DirectMessage {
+                            let initials = item
+                                .actor_name
+                                .split_whitespace()
+                                .filter_map(|w| w.chars().next())
+                                .take(2)
+                                .collect::<String>()
+                                .to_uppercase();
+                            user_avatar(
+                                &item.actor_id,
+                                if initials.is_empty() { "DM".into() } else { initials },
+                                0x1264A3,
+                                32.0,
+                                8.0,
+                                12.0,
+                            )
+                            .flex_none()
+                            .into_any_element()
+                        } else {
                             div()
                                 .size(px(32.0))
                                 .flex_none()
@@ -383,8 +401,9 @@ pub fn render_activity_view(
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(t.link_blue)
-                                .child(badge_label),
-                        )
+                                .child(badge_label)
+                                .into_any_element()
+                        })
                         .child(
                             div()
                                 .flex_1()

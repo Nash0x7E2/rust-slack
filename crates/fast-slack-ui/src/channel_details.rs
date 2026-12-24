@@ -79,6 +79,14 @@ pub fn render_channel_details_modal(
         ChannelKind::Dm => "icons/dms.svg",
     };
 
+    let dm_peer = if ch.kind == ChannelKind::Dm {
+        ch.member_ids
+            .iter()
+            .find_map(|id| state.all_users.iter().find(|u| u.id == *id))
+    } else {
+        None
+    };
+
     let on_close_backdrop = Rc::clone(&callbacks.on_close);
     let on_close_btn = Rc::clone(&callbacks.on_close);
 
@@ -137,7 +145,19 @@ pub fn render_channel_details_modal(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(mono_icon(icon_path, 17.0, t.text_primary))
+                                .child(if let Some(peer) = dm_peer {
+                                    user_avatar(
+                                        &peer.id,
+                                        peer.initials.clone(),
+                                        peer.avatar_color,
+                                        24.0,
+                                        5.0,
+                                        10.0,
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    mono_icon(icon_path, 17.0, t.text_primary).into_any_element()
+                                })
                                 .child(
                                     div()
                                         .text_size(px(18.0))
@@ -245,10 +265,11 @@ fn render_about_tab(
         .flex()
         .flex_col()
         .gap_3()
-        // Topic card with inline editing
-        .child(
-            div()
-                .p_3p5()
+        // Topic card with inline editing (channels only — DMs have no topic in Slack)
+        .when(ch.kind != ChannelKind::Dm, |d| {
+            d.child(
+                div()
+                    .p_3p5()
                 .rounded(px(8.0))
                 .bg(t.surface_bg)
                 .border_1()
@@ -367,37 +388,40 @@ fn render_about_tab(
                             ),
                     )
                 }),
-        )
+            )
+        })
         // Purpose / description card
-        .child(
-            div()
-                .p_3p5()
-                .rounded(px(8.0))
-                .bg(t.surface_bg)
-                .border_1()
-                .border_color(t.border_subtle)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.text_primary)
-                        .child("Description"),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.5))
-                        .line_height(px(19.0))
-                        .text_color(if state.purpose.trim().is_empty() {
-                            t.text_muted
-                        } else {
-                            t.text_secondary
-                        })
-                        .child(purpose_display),
-                ),
-        )
+        .when(ch.kind != ChannelKind::Dm, |d| {
+            d.child(
+                div()
+                    .p_3p5()
+                    .rounded(px(8.0))
+                    .bg(t.surface_bg)
+                    .border_1()
+                    .border_color(t.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_primary)
+                            .child("Description"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.0))
+                            .text_color(if state.purpose.trim().is_empty() {
+                                t.text_muted
+                            } else {
+                                t.text_secondary
+                            })
+                            .child(purpose_display),
+                    ),
+            )
+        })
         // Metadata card
         .child(
             div()

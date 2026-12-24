@@ -2,21 +2,21 @@
 
 ![Cold start comparison between Slack and Rust Slack](docs/assets/startup_comparison.gif)
 
-An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) connected directly to the **real Slack Web API + Socket Mode** for live messaging, threads (`reply_broadcast`), reactions with hover tooltips, full emoji support (1,850+ Unicode emojis, skin tones, custom workspace emojis), Slack `mrkdwn`, Block Kit & link unfurls, inline image previews + lightbox, file uploads (`Cmd+V` screenshot paste & `+` picker), server-side search, channel management, scheduled messages, macOS notifications & Dock badge, and an offline SQLite WAL cache with automatic outbox flush. Built with [GPUI](https://www.gpui.rs/) on Metal and a custom Rust Slack API client (`crates/slack-api-rs`).
+An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) connected directly to the **real Slack Web API + Socket Mode** for live messaging, threads (`reply_broadcast`), reactions with hover tooltips, full emoji support (1,850+ Unicode emojis, jumbo emoji, skin tones, custom workspace emojis), live WYSIWYG Slack `mrkdwn` & `@mention` composer with collapsible formatting toolbar, red `New` unread divider & badges, clickable `@mention` Profile side panels, rich DMs tab, 120Hz resizable splitters, Block Kit & link unfurls, inline image previews + lightbox, file uploads (`Cmd+V` screenshot paste & `+` picker), server-side search, channel management, scheduled messages, macOS notifications & Dock badge, and an offline SQLite WAL cache with automatic outbox flush. Built with [GPUI](https://www.gpui.rs/) on Metal and a custom Rust Slack API client (`crates/slack-api-rs`).
 
 ## Benchmarks
 
-Measured head-to-head against `/Applications/Slack.app` (v4.53.304) on an Apple M4 Pro (24 GB, macOS). Full methodology and `otool -L` linkage output are in [`docs/benchmarks/slack_vs_fast_slack.md`](docs/benchmarks/slack_vs_fast_slack.md).
+Measured head-to-head against `/Applications/Slack.app` on an Apple M4 Pro (24 GB, macOS, both signed into the same live Slack workspace). Full methodology and `otool -L` linkage output are in [`docs/benchmarks/slack_vs_fast_slack.md`](docs/benchmarks/slack_vs_fast_slack.md).
 
 | Metric | Slack (Electron) | Rust Slack (Native) | Diff |
 |---|---:|---:|---:|
-| Total RAM (RSS, all processes) | 1,172.4 MB | **70.5 MB** | 16.6× lower |
-| Physical Memory (`footprint`) | 579.2 MB | **58.0 MB** | 10.0× lower |
+| Total RAM (RSS, all processes) | 855.5 MB | **106.8 MB** | 8.0× lower |
+| Physical Memory (`footprint`) | 616.0 MB | **114.0 MB** | 5.4× lower |
 | Cold Start (ready to use) | 2.95 s | **0.90 s** (50 ms first frame) | 3.3× faster |
 | OS Processes | 7 | **1** | 7 → 1 |
-| OS Threads | 131 | **9** | 14.6× fewer |
-| Idle CPU | 2.2% | **0.0%** | — |
-| App Size on Disk | 273.0 MB | **20.8 MB** | 13.1× smaller |
+| OS Threads | 139 | **13** | 10.7× fewer |
+| Scroll Frame Time (`p50`) | Electron | **8.33 ms** | 120Hz Metal |
+| App Size on Disk | 273.0 MB | **17.1 MB** | 16.0× smaller |
 | WebView / JS Runtime Links | Chromium / Electron | **0** | Pure Metal |
 
 ## Setup

@@ -2,7 +2,7 @@
 
 - **Measured on:** 2026-12-24 18:07
 - **Hardware:** Apple M4 Pro (24 GB unified memory), macOS 27.0.1 (`aarch64-apple-darwin`)
-- **Build:** `cargo build --release --bin fast_slack` (ThinLTO, stripped symbols, GPUI `0.2.2` Metal + `stream-chat-rs` + `getstream 0.2.1` SFU WebRTC)
+- **Build:** `cargo build --release --bin fast_slack` (ThinLTO, stripped symbols, GPUI `0.2.2` Metal + `slack-api-rs` Web API & Socket Mode)
 - **WebView / Browser Engine Check (`otool -L`):** **0 WebKit / JavaScriptCore / Electron / CEF links** (100% pure native Metal + CoreText + AppKit + CoreAudio)
 
 ## Head-to-Head Resource Comparison

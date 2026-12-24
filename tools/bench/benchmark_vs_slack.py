@@ -230,7 +230,7 @@ def main() -> None:
 
 - **Measured on:** {now}
 - **Hardware:** {chip} ({mem_gb:.0f} GB unified memory), macOS {host_os} (`aarch64-apple-darwin`)
-- **Build:** `cargo build --release --bin fast_slack` (ThinLTO, stripped symbols, GPUI `0.2.2` Metal + `stream-chat-rs` + `getstream 0.2.1` SFU WebRTC)
+- **Build:** `cargo build --release --bin fast_slack` (ThinLTO, stripped symbols, GPUI `0.2.2` Metal + `slack-api-rs` Web API & Socket Mode)
 - **WebView / Browser Engine Check (`otool -L`):** **{len(webview_hits)} WebKit / JavaScriptCore / Electron / CEF links** (100% pure native Metal + CoreText + AppKit + CoreAudio)
 
 ## Head-to-Head Resource Comparison

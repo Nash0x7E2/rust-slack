@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/stream-chat-rs",
+    "crates/slack-api-rs",
     "crates/fast-slack-huddle",
     "crates/fast-slack-core",
     "crates/fast-slack-ui",
@@ -17,6 +18,7 @@ anyhow = "1.0"
 async-channel = "2.3"
 chrono = { version = "0.4", features = ["serde"] }
 cpal = "0.18"
+emojis = "0.7"
 futures-util = "0.3"
 getstream = "0.2.1"
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }

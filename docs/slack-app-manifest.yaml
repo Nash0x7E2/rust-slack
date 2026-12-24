@@ -1,0 +1,77 @@
+display_information:
+  name: Rust Slack POC
+  description: Native Rust GPUI client proof-of-concept using Slack Web API + Socket Mode
+  background_color: "#131E4F"
+
+features:
+  bot_user:
+    display_name: Rust Slack
+    always_online: true
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+
+oauth_config:
+  scopes:
+    bot:
+      - channels:history
+      - channels:join
+      - channels:manage
+      - channels:read
+      - emoji:read
+      - groups:history
+      - groups:read
+      - groups:write
+      - im:history
+      - im:read
+      - im:write
+      - mpim:history
+      - mpim:read
+      - chat:write
+      - reactions:read
+      - reactions:write
+      - users:read
+    user:
+      - channels:history
+      - channels:read
+      - channels:write
+      - emoji:read
+      - groups:history
+      - groups:read
+      - groups:write
+      - im:history
+      - im:read
+      - im:write
+      - mpim:history
+      - mpim:read
+      - chat:write
+      - reactions:read
+      - reactions:write
+      - users:read
+
+settings:
+  event_subscriptions:
+    bot_events:
+      - channel_created
+      - channel_rename
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+      - reaction_added
+      - reaction_removed
+    user_events:
+      - channel_created
+      - channel_rename
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+      - reaction_added
+      - reaction_removed
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

@@ -3,8 +3,9 @@
 **/target
 Cargo.lock
 
-# Stream CLI credentials & local secrets (NEVER COMMIT)
+# Stream CLI & Slack credentials / local secrets (NEVER COMMIT)
 .stream/
+.slack/
 .env
 .env.*
 *.secret

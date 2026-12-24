@@ -1,11 +1,12 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use slack_api_rs::{
-    AuthTestResponse, SlackApiMessage, SlackConversation, SlackUser, slack_ts_to_rfc3339,
+    AuthTestResponse, SlackApiMessage, SlackConversation, SlackTokenMode, SlackUser,
+    slack_ts_to_rfc3339,
 };
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub id: String,
     pub name: String,
@@ -52,7 +53,52 @@ impl WorkspaceInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceAccount {
+    pub team_id: String,
+    pub team_name: String,
+    pub domain: String,
+    #[serde(default)]
+    pub default_mode: SlackTokenMode,
+    #[serde(default)]
+    pub user_id: Option<String>,
+    #[serde(default)]
+    pub accent_hex: u32,
+}
+
+impl WorkspaceAccount {
+    pub fn to_workspace_info(&self) -> WorkspaceInfo {
+        let name = if self.team_name.is_empty() {
+            self.team_id.clone()
+        } else {
+            self.team_name.clone()
+        };
+        let accent_hex = if self.accent_hex == 0 {
+            stable_avatar_color(&self.team_id)
+        } else {
+            self.accent_hex
+        };
+        WorkspaceInfo {
+            id: self.team_id.clone(),
+            short_name: compute_initials(&name),
+            name,
+            domain: self.domain.clone(),
+            accent_hex,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConnectionStatus {
+    Connected,
+    #[default]
+    Reconnecting,
+    Offline {
+        queued: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelKind {
     Public,
     Private,
@@ -94,7 +140,7 @@ impl CanvasDoc {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserProfile {
     pub id: String,
     pub name: String,
@@ -161,23 +207,167 @@ impl UserProfile {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageReaction {
     pub kind: String,
     pub count: u32,
     pub reacted_by_me: bool,
+    #[serde(default)]
+    pub user_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageAttachment {
     pub id: String,
     pub name: String,
     pub mimetype: String,
     pub size: u64,
     pub url: Option<String>,
+    #[serde(default)]
+    pub thumb_url: Option<String>,
+    #[serde(default)]
+    pub thumb_asset_key: Option<String>,
+    #[serde(default)]
+    pub is_image: bool,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageUnfurl {
+    #[serde(default)]
+    pub service_name: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub title_link: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub fallback: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub thumb_url: Option<String>,
+    #[serde(default)]
+    pub footer: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockCard {
+    Header {
+        text: String,
+    },
+    Section {
+        text: Option<String>,
+        #[serde(default)]
+        fields: Vec<String>,
+        accessory_image_url: Option<String>,
+        accessory_alt_text: Option<String>,
+    },
+    Divider,
+    Context {
+        #[serde(default)]
+        elements: Vec<String>,
+    },
+    Image {
+        image_url: String,
+        alt_text: String,
+        title: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledMessage {
+    pub id: String,
+    pub channel_id: String,
+    pub text: String,
+    pub post_at: i64,
+    #[serde(default)]
+    pub date_created: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActivityKind {
+    Mention,
+    Reaction,
+    ThreadReply,
+    DirectMessage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityItem {
+    pub id: String,
+    pub kind: ActivityKind,
+    pub channel_id: String,
+    pub channel_name: String,
+    pub message_id: String,
+    pub parent_id: Option<String>,
+    pub actor_id: String,
+    pub actor_name: String,
+    pub preview_text: String,
+    pub reaction: Option<String>,
+    pub timestamp_iso: String,
+    pub display_time: String,
+    #[serde(default)]
+    pub unread: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub channel_id: String,
+    pub channel_name: String,
+    pub message_id: String,
+    pub user_id: String,
+    pub username: String,
+    pub text: String,
+    pub permalink: Option<String>,
+    pub timestamp_iso: String,
+    pub display_time: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelMember {
+    pub user_id: String,
+    pub name: String,
+    pub handle: String,
+    pub title: String,
+    pub avatar_color: u32,
+    pub initials: String,
+    pub online: bool,
+    #[serde(default)]
+    pub is_bot: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedMessage {
+    pub channel_id: String,
+    pub message_id: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub text: String,
+    pub timestamp_iso: String,
+    pub display_time: String,
+    #[serde(default)]
+    pub pinned_by: Option<String>,
+    #[serde(default)]
+    pub pinned_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftEntry {
+    pub workspace_id: String,
+    pub channel_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlackMessage {
     pub id: String,
     pub channel_id: String,
@@ -193,6 +383,10 @@ pub struct SlackMessage {
     pub reply_count: u32,
     pub reactions: Vec<MessageReaction>,
     pub files: Vec<MessageAttachment>,
+    #[serde(default)]
+    pub unfurls: Vec<MessageUnfurl>,
+    #[serde(default)]
+    pub blocks: Vec<BlockCard>,
     pub edited: bool,
     pub pending: bool,
 }
@@ -237,6 +431,7 @@ impl SlackMessage {
                 kind: r.name.clone(),
                 count: r.count,
                 reacted_by_me: r.users.iter().any(|u| u == current_user_id),
+                user_ids: r.users.clone(),
             })
             .collect();
         reactions.sort_by(|a, b| a.kind.cmp(&b.kind));
@@ -244,18 +439,30 @@ impl SlackMessage {
         let files: Vec<MessageAttachment> = msg
             .files
             .iter()
-            .map(|f| MessageAttachment {
-                id: f.id.clone(),
-                name: if !f.title.is_empty() {
-                    f.title.clone()
-                } else if !f.name.is_empty() {
-                    f.name.clone()
-                } else {
-                    "attachment".into()
-                },
-                mimetype: f.mimetype.clone(),
-                size: f.size,
-                url: f.permalink.clone().or_else(|| f.url_private.clone()),
+            .map(|f| {
+                let is_image = f.mimetype.starts_with("image/");
+                let thumb_url = f
+                    .thumb_360
+                    .clone()
+                    .or_else(|| is_image.then(|| f.url_private.clone()).flatten());
+                MessageAttachment {
+                    id: f.id.clone(),
+                    name: if !f.title.is_empty() {
+                        f.title.clone()
+                    } else if !f.name.is_empty() {
+                        f.name.clone()
+                    } else {
+                        "attachment".into()
+                    },
+                    mimetype: f.mimetype.clone(),
+                    size: f.size,
+                    url: f.permalink.clone().or_else(|| f.url_private.clone()),
+                    thumb_url,
+                    thumb_asset_key: None,
+                    is_image,
+                    width: f.original_w,
+                    height: f.original_h,
+                }
             })
             .collect();
 
@@ -274,6 +481,8 @@ impl SlackMessage {
             reply_count: msg.reply_count,
             reactions,
             files,
+            unfurls: Vec::new(),
+            blocks: Vec::new(),
             edited: msg.edited.is_some(),
             pending: false,
         }
@@ -513,5 +722,74 @@ mod tests {
         assert_eq!(ch.messages[0].id, "1735060200.000300");
         assert_eq!(ch.messages[0].reactions[0].kind, "rocket");
         assert!(ch.messages[0].reactions[0].reacted_by_me);
+        assert_eq!(ch.messages[0].reactions[0].user_ids, vec!["U0123"]);
+        assert!(ch.messages[0].unfurls.is_empty());
+        assert!(ch.messages[0].blocks.is_empty());
+    }
+
+    #[test]
+    fn wave0_contract_models_roundtrip_and_map_attachments() {
+        let users = HashMap::new();
+        let raw = SlackApiMessage {
+            msg_type: "message".into(),
+            ts: "1735060200.000500".into(),
+            user: Some("U01".into()),
+            text: "screenshot".into(),
+            files: vec![slack_api_rs::SlackApiFile {
+                id: "F01".into(),
+                name: "shot.png".into(),
+                title: "Screenshot".into(),
+                mimetype: "image/png".into(),
+                filetype: "png".into(),
+                size: 4096,
+                url_private: Some("https://files.slack.com/shot.png".into()),
+                permalink: Some("https://ws.slack.com/files/F01".into()),
+                thumb_360: Some("https://files.slack.com/shot_360.png".into()),
+                original_w: Some(1280),
+                original_h: Some(720),
+            }],
+            ..Default::default()
+        };
+        let msg = SlackMessage::from_slack(&raw, "C01", "U01", None, &users);
+        assert_eq!(msg.files.len(), 1);
+        let att = &msg.files[0];
+        assert!(att.is_image);
+        assert_eq!(
+            att.thumb_url.as_deref(),
+            Some("https://files.slack.com/shot_360.png")
+        );
+        assert_eq!(att.thumb_asset_key, None);
+        assert_eq!(att.width, Some(1280));
+        assert_eq!(att.height, Some(720));
+
+        let acct = WorkspaceAccount {
+            team_id: "T99".into(),
+            team_name: "Rust Labs".into(),
+            domain: "rust-labs.slack.com".into(),
+            default_mode: SlackTokenMode::User,
+            user_id: Some("U01".into()),
+            accent_hex: 0,
+        };
+        let ws = acct.to_workspace_info();
+        assert_eq!(ws.id, "T99");
+        assert_eq!(ws.short_name, "RL");
+        assert_ne!(ws.accent_hex, 0);
+
+        let status = ConnectionStatus::Offline { queued: 3 };
+        let status_json = serde_json::to_string(&status).expect("serialize status");
+        let parsed: ConnectionStatus =
+            serde_json::from_str(&status_json).expect("deserialize status");
+        assert_eq!(parsed, status);
+
+        let card = BlockCard::Section {
+            text: Some("*Deploy* succeeded".into()),
+            fields: vec!["Env: prod".into()],
+            accessory_image_url: None,
+            accessory_alt_text: None,
+        };
+        let card_json = serde_json::to_string(&card).expect("serialize block card");
+        let parsed_card: BlockCard =
+            serde_json::from_str(&card_json).expect("deserialize block card");
+        assert_eq!(parsed_card, card);
     }
 }

@@ -164,6 +164,10 @@ pub struct SlackApiFile {
     pub permalink: Option<String>,
     #[serde(default)]
     pub thumb_360: Option<String>,
+    #[serde(default)]
+    pub original_w: Option<u32>,
+    #[serde(default)]
+    pub original_h: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

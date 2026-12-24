@@ -19,7 +19,10 @@ oauth_config:
       - channels:join
       - channels:manage
       - channels:read
+      - chat:write
       - emoji:read
+      - files:read
+      - files:write
       - groups:history
       - groups:read
       - groups:write
@@ -28,7 +31,8 @@ oauth_config:
       - im:write
       - mpim:history
       - mpim:read
-      - chat:write
+      - pins:read
+      - pins:write
       - reactions:read
       - reactions:write
       - users:read
@@ -36,7 +40,10 @@ oauth_config:
       - channels:history
       - channels:read
       - channels:write
+      - chat:write
       - emoji:read
+      - files:read
+      - files:write
       - groups:history
       - groups:read
       - groups:write
@@ -45,16 +52,22 @@ oauth_config:
       - im:write
       - mpim:history
       - mpim:read
-      - chat:write
+      - pins:read
+      - pins:write
       - reactions:read
       - reactions:write
+      - search:read
       - users:read
+      - users.profile:write
 
 settings:
   event_subscriptions:
     bot_events:
+      - channel_archive
       - channel_created
       - channel_rename
+      - member_joined_channel
+      - member_left_channel
       - message.channels
       - message.groups
       - message.im
@@ -62,8 +75,11 @@ settings:
       - reaction_added
       - reaction_removed
     user_events:
+      - channel_archive
       - channel_created
       - channel_rename
+      - member_joined_channel
+      - member_left_channel
       - message.channels
       - message.groups
       - message.im

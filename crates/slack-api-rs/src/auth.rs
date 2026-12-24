@@ -1,11 +1,14 @@
 use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SlackTokenMode {
     /// Prefer `SLACK_USER_TOKEN` (`xoxp-`), falling back to `SLACK_BOT_TOKEN` (`xoxb-`).
+    #[default]
     Auto,
     /// Force `SLACK_BOT_TOKEN` (`xoxb-`) — ideal for 2-sided Bot <-> Human testing in a 1-user workspace.
     Bot,

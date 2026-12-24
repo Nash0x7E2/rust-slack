@@ -528,6 +528,9 @@ impl SlackApp {
                                     return;
                                 }
                                 r.count = r.count.saturating_add(1);
+                                if !user_id.is_empty() && !r.user_ids.iter().any(|u| u == &user_id) {
+                                    r.user_ids.push(user_id.clone());
+                                }
                                 if is_me {
                                     r.reacted_by_me = true;
                                 }
@@ -536,15 +539,22 @@ impl SlackApp {
                                     return;
                                 }
                                 r.count = r.count.saturating_sub(1);
+                                r.user_ids.retain(|u| u != &user_id);
                                 if is_me {
                                     r.reacted_by_me = false;
                                 }
                             }
                         } else if added {
+                            let user_ids = if user_id.is_empty() {
+                                Vec::new()
+                            } else {
+                                vec![user_id.clone()]
+                            };
                             msg.reactions.push(MessageReaction {
                                 kind: reaction.clone(),
                                 count: 1,
                                 reacted_by_me: is_me,
+                                user_ids,
                             });
                             msg.reactions.sort_by(|a, b| a.kind.cmp(&b.kind));
                         }
@@ -574,6 +584,25 @@ impl SlackApp {
                 if let Some(u) = self.users.get_mut(&user_id) {
                     u.online = online;
                 }
+            }
+            BackendUpdate::ChannelLeft { .. }
+            | BackendUpdate::ChannelArchived { .. }
+            | BackendUpdate::ChannelTopicUpdated { .. }
+            | BackendUpdate::ConnectionStatusChanged(_)
+            | BackendUpdate::SearchResultsLoaded { .. }
+            | BackendUpdate::PinsLoaded { .. }
+            | BackendUpdate::ChannelMembersLoaded { .. }
+            | BackendUpdate::ScheduledMessagesLoaded { .. }
+            | BackendUpdate::PermalinkLoaded { .. }
+            | BackendUpdate::ActivityReceived(_)
+            | BackendUpdate::DraftsLoaded { .. }
+            | BackendUpdate::OutboxQueued { .. }
+            | BackendUpdate::FileUploaded { .. }
+            | BackendUpdate::UserStatusUpdated { .. }
+            | BackendUpdate::WorkspaceSwitched { .. }
+            | BackendUpdate::WorkspaceAccountsUpdated(_)
+            | BackendUpdate::AuthRequired { .. } => {
+                // Wave 0 contract stubs; wired into UI views in Wave 2.
             }
             BackendUpdate::Error(err) => {
                 self.status_error = Some(err);
@@ -809,6 +838,8 @@ impl SlackApp {
             reply_count: 0,
             reactions: Vec::new(),
             files: Vec::new(),
+            unfurls: Vec::new(),
+            blocks: Vec::new(),
             edited: false,
             pending: true,
         }

@@ -50,6 +50,89 @@ pub enum BackendCommand {
         channel_id: String,
         parent_message_id: String,
     },
+    UploadFile {
+        channel_id: String,
+        filename: String,
+        bytes: Vec<u8>,
+        thread_ts: Option<String>,
+        initial_comment: Option<String>,
+    },
+    SearchMessages {
+        query: String,
+        count: u32,
+        page: u32,
+    },
+    PinMessage {
+        channel_id: String,
+        message_id: String,
+    },
+    UnpinMessage {
+        channel_id: String,
+        message_id: String,
+    },
+    LoadPins {
+        channel_id: String,
+    },
+    LoadChannelMembers {
+        channel_id: String,
+    },
+    InviteToChannel {
+        channel_id: String,
+        user_ids: Vec<String>,
+    },
+    LeaveChannel {
+        channel_id: String,
+    },
+    SetChannelTopic {
+        channel_id: String,
+        topic: String,
+        purpose: Option<String>,
+    },
+    ScheduleMessage {
+        channel_id: String,
+        text: String,
+        post_at: i64,
+        thread_ts: Option<String>,
+    },
+    LoadScheduledMessages {
+        channel_id: Option<String>,
+    },
+    DeleteScheduledMessage {
+        channel_id: String,
+        scheduled_message_id: String,
+    },
+    GetPermalink {
+        channel_id: String,
+        message_id: String,
+    },
+    SetStatus {
+        status_text: String,
+        status_emoji: String,
+        status_expiration: i64,
+    },
+    SetPresence {
+        away: bool,
+    },
+    OpenGroupDm {
+        user_ids: Vec<String>,
+    },
+    SaveDraft {
+        workspace_id: String,
+        channel_id: String,
+        text: String,
+    },
+    SwitchWorkspace {
+        workspace_id: String,
+    },
+    AddWorkspace {
+        account: WorkspaceAccount,
+        app_token: String,
+        api_token: String,
+    },
+    RemoveWorkspace {
+        workspace_id: String,
+    },
+    RetryOutbox,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +197,66 @@ pub enum BackendUpdate {
     },
     ChannelJoined {
         channel_id: String,
+    },
+    ChannelLeft {
+        channel_id: String,
+    },
+    ChannelArchived {
+        channel_id: String,
+    },
+    ChannelTopicUpdated {
+        channel_id: String,
+        topic: String,
+    },
+    ConnectionStatusChanged(ConnectionStatus),
+    SearchResultsLoaded {
+        query: String,
+        hits: Vec<SearchHit>,
+        total: u32,
+        page: u32,
+    },
+    PinsLoaded {
+        channel_id: String,
+        pins: Vec<PinnedMessage>,
+    },
+    ChannelMembersLoaded {
+        channel_id: String,
+        members: Vec<ChannelMember>,
+    },
+    ScheduledMessagesLoaded {
+        messages: Vec<ScheduledMessage>,
+    },
+    PermalinkLoaded {
+        channel_id: String,
+        message_id: String,
+        permalink: String,
+    },
+    ActivityReceived(ActivityItem),
+    DraftsLoaded {
+        drafts: Vec<DraftEntry>,
+    },
+    OutboxQueued {
+        local_id: String,
+        channel_id: String,
+        text: String,
+        queued_count: usize,
+    },
+    FileUploaded {
+        channel_id: String,
+        file_id: String,
+        filename: String,
+    },
+    UserStatusUpdated {
+        user_id: String,
+        status_text: String,
+        status_emoji: String,
+    },
+    WorkspaceSwitched {
+        workspace_id: String,
+    },
+    WorkspaceAccountsUpdated(Vec<WorkspaceAccount>),
+    AuthRequired {
+        reason: Option<String>,
     },
     Error(String),
 }
@@ -821,6 +964,29 @@ async fn run_slack_session(
                                 }
                             }
                         });
+                    }
+                    BackendCommand::UploadFile { .. }
+                    | BackendCommand::SearchMessages { .. }
+                    | BackendCommand::PinMessage { .. }
+                    | BackendCommand::UnpinMessage { .. }
+                    | BackendCommand::LoadPins { .. }
+                    | BackendCommand::LoadChannelMembers { .. }
+                    | BackendCommand::InviteToChannel { .. }
+                    | BackendCommand::LeaveChannel { .. }
+                    | BackendCommand::SetChannelTopic { .. }
+                    | BackendCommand::ScheduleMessage { .. }
+                    | BackendCommand::LoadScheduledMessages { .. }
+                    | BackendCommand::DeleteScheduledMessage { .. }
+                    | BackendCommand::GetPermalink { .. }
+                    | BackendCommand::SetStatus { .. }
+                    | BackendCommand::SetPresence { .. }
+                    | BackendCommand::OpenGroupDm { .. }
+                    | BackendCommand::SaveDraft { .. }
+                    | BackendCommand::SwitchWorkspace { .. }
+                    | BackendCommand::AddWorkspace { .. }
+                    | BackendCommand::RemoveWorkspace { .. }
+                    | BackendCommand::RetryOutbox => {
+                        debug!("Wave 0 command stub received; pending Wave 2 service wiring");
                     }
                 }
             }

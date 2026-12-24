@@ -157,6 +157,21 @@ async fn main() -> Result<()> {
             } => {
                 println!("<<< [CH~] {channel_id} -> #{new_name}");
             }
+            SlackSocketEvent::ChannelArchived { channel_id } => {
+                println!("<<< [CH-ARCH] {channel_id}");
+            }
+            SlackSocketEvent::MemberJoinedChannel {
+                channel_id,
+                user_id,
+            } => {
+                println!("<<< [JOIN] {user_id} -> {channel_id}");
+            }
+            SlackSocketEvent::MemberLeftChannel {
+                channel_id,
+                user_id,
+            } => {
+                println!("<<< [LEAVE] {user_id} <- {channel_id}");
+            }
             SlackSocketEvent::Hello { .. } | SlackSocketEvent::Disconnect { .. } => {}
         }
     }

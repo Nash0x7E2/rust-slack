@@ -203,6 +203,10 @@ pub struct SlackApiMessage {
     #[serde(default)]
     pub files: Vec<SlackApiFile>,
     #[serde(default)]
+    pub attachments: Vec<Value>,
+    #[serde(default)]
+    pub blocks: Vec<Value>,
+    #[serde(default)]
     pub edited: Option<SlackApiEdited>,
 }
 
@@ -335,7 +339,7 @@ pub enum SlackSocketEvent {
     },
     Message {
         channel: String,
-        message: SlackApiMessage,
+        message: Box<SlackApiMessage>,
         is_edit: bool,
     },
     MessageDeleted {
@@ -360,6 +364,17 @@ pub enum SlackSocketEvent {
     ChannelRenamed {
         channel_id: String,
         new_name: String,
+    },
+    ChannelArchived {
+        channel_id: String,
+    },
+    MemberJoinedChannel {
+        channel_id: String,
+        user_id: String,
+    },
+    MemberLeftChannel {
+        channel_id: String,
+        user_id: String,
     },
     Disconnect {
         reason: Option<String>,
@@ -424,7 +439,7 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                                     event_id,
                                     Some(SlackSocketEvent::Message {
                                         channel,
-                                        message: msg,
+                                        message: Box::new(msg),
                                         is_edit: false,
                                     }),
                                 );
@@ -441,7 +456,7 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                                     event_id,
                                     Some(SlackSocketEvent::Message {
                                         channel,
-                                        message: msg,
+                                        message: Box::new(msg),
                                         is_edit: true,
                                     }),
                                 );
@@ -536,6 +551,32 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                         }
                     };
                     (event_id, Some(parsed))
+                }
+                "channel_archive" | "member_joined_channel" | "member_left_channel" => {
+                    let parsed = crate::channels::parse_channel_lifecycle_event(event).map(|ev| {
+                        match ev {
+                            crate::channels::ChannelLifecycleEvent::ChannelArchived {
+                                channel_id,
+                                ..
+                            } => SlackSocketEvent::ChannelArchived { channel_id },
+                            crate::channels::ChannelLifecycleEvent::MemberJoinedChannel {
+                                channel_id,
+                                user_id,
+                                ..
+                            } => SlackSocketEvent::MemberJoinedChannel {
+                                channel_id,
+                                user_id,
+                            },
+                            crate::channels::ChannelLifecycleEvent::MemberLeftChannel {
+                                channel_id,
+                                user_id,
+                            } => SlackSocketEvent::MemberLeftChannel {
+                                channel_id,
+                                user_id,
+                            },
+                        }
+                    });
+                    (event_id, parsed)
                 }
                 _ => (event_id, None),
             }
@@ -676,6 +717,93 @@ mod tests {
                 assert!(is_edit);
             }
             other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_channel_lifecycle_and_rich_message_fields() {
+        let raw_msg = json!({
+            "type": "message",
+            "ts": "1735060200.000700",
+            "user": "U01",
+            "text": "check link",
+            "attachments": [{
+                "service_name": "GitHub",
+                "title": "PR #42",
+                "title_link": "https://github.com/org/repo/pull/42",
+                "color": "#2bac76"
+            }],
+            "blocks": [{
+                "type": "header",
+                "text": { "type": "plain_text", "text": "Release v1.0" }
+            }]
+        });
+        let msg: SlackApiMessage = serde_json::from_value(raw_msg).expect("decode rich message");
+        assert_eq!(msg.attachments.len(), 1);
+        assert_eq!(msg.blocks.len(), 1);
+
+        let cases = [
+            (
+                json!({
+                    "type": "events_api",
+                    "payload": {
+                        "event_id": "EvArch",
+                        "event": { "type": "channel_archive", "channel": "C111", "user": "U01" }
+                    }
+                }),
+                "archive",
+            ),
+            (
+                json!({
+                    "type": "events_api",
+                    "payload": {
+                        "event_id": "EvJoin",
+                        "event": { "type": "member_joined_channel", "channel": "C111", "user": "U02" }
+                    }
+                }),
+                "join",
+            ),
+            (
+                json!({
+                    "type": "events_api",
+                    "payload": {
+                        "event_id": "EvLeave",
+                        "event": { "type": "member_left_channel", "channel": "C111", "user": "U02" }
+                    }
+                }),
+                "leave",
+            ),
+        ];
+
+        for (raw, label) in cases {
+            let env: SocketEnvelope = serde_json::from_value(raw).expect("decode lifecycle");
+            let (_, parsed) = parse_socket_envelope(&env);
+            match (label, parsed.expect("lifecycle event")) {
+                ("archive", SlackSocketEvent::ChannelArchived { channel_id }) => {
+                    assert_eq!(channel_id, "C111");
+                }
+                (
+                    "join",
+                    SlackSocketEvent::MemberJoinedChannel {
+                        channel_id,
+                        user_id,
+                    },
+                ) => {
+                    assert_eq!(channel_id, "C111");
+                    assert_eq!(user_id, "U02");
+                }
+                (
+                    "leave",
+                    SlackSocketEvent::MemberLeftChannel {
+                        channel_id,
+                        user_id,
+                    },
+                ) => {
+                    assert_eq!(channel_id, "C111");
+                    assert_eq!(user_id, "U02");
+                }
+                (lbl, other) => panic!("unexpected event for {lbl}: {other:?}"),
+            }
         }
     }
 }

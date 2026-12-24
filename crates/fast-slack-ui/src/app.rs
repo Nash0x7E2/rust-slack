@@ -779,6 +779,7 @@ impl SlackApp {
             channel_id,
             text,
             parent_id: None,
+            reply_broadcast: false,
         });
         self.feed_scroll.scroll_to_bottom();
         cx.notify();
@@ -804,6 +805,7 @@ impl SlackApp {
             channel_id,
             text,
             parent_id: Some(parent_id),
+            reply_broadcast: false,
         });
         cx.notify();
     }

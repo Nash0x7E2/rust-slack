@@ -1,8 +1,8 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use slack_api_rs::{
-    AuthTestResponse, SlackApiMessage, SlackConversation, SlackTokenMode, SlackUser,
-    slack_ts_to_rfc3339,
+    AuthTestResponse, ParsedBlockCard, ParsedUnfurl, SlackApiMessage, SlackConversation,
+    SlackTokenMode, SlackUser, parse_message_unfurls_and_blocks, slack_ts_to_rfc3339,
 };
 use std::collections::HashMap;
 
@@ -445,6 +445,8 @@ impl SlackMessage {
                     .thumb_360
                     .clone()
                     .or_else(|| is_image.then(|| f.url_private.clone()).flatten());
+                let thumb_asset_key = (is_image && thumb_url.is_some() && !f.id.is_empty())
+                    .then(|| format!("remote/thumb/{}", f.id));
                 MessageAttachment {
                     id: f.id.clone(),
                     name: if !f.title.is_empty() {
@@ -458,12 +460,23 @@ impl SlackMessage {
                     size: f.size,
                     url: f.permalink.clone().or_else(|| f.url_private.clone()),
                     thumb_url,
-                    thumb_asset_key: None,
+                    thumb_asset_key,
                     is_image,
                     width: f.original_w,
                     height: f.original_h,
                 }
             })
+            .collect();
+
+        let (parsed_unfurls, parsed_blocks) =
+            parse_message_unfurls_and_blocks(&msg.attachments, &msg.blocks);
+        let unfurls = parsed_unfurls
+            .into_iter()
+            .map(MessageUnfurl::from_parsed)
+            .collect();
+        let blocks = parsed_blocks
+            .into_iter()
+            .map(BlockCard::from_parsed)
             .collect();
 
         Self {
@@ -481,8 +494,8 @@ impl SlackMessage {
             reply_count: msg.reply_count,
             reactions,
             files,
-            unfurls: Vec::new(),
-            blocks: Vec::new(),
+            unfurls,
+            blocks,
             edited: msg.edited.is_some(),
             pending: false,
         }
@@ -592,6 +605,65 @@ impl SlackChannel {
     }
 }
 
+impl MessageUnfurl {
+    pub fn from_parsed(p: ParsedUnfurl) -> Self {
+        Self {
+            service_name: p.service_name,
+            title: p.title,
+            title_link: p.title_link,
+            text: p.text,
+            fallback: p.fallback,
+            color: p.color,
+            image_url: p.image_url,
+            thumb_url: p.thumb_url,
+            footer: p.footer,
+        }
+    }
+}
+
+impl BlockCard {
+    pub fn from_parsed(p: ParsedBlockCard) -> Self {
+        match p {
+            ParsedBlockCard::Header { text } => Self::Header { text },
+            ParsedBlockCard::Section {
+                text,
+                fields,
+                accessory_image_url,
+                accessory_alt_text,
+            } => Self::Section {
+                text,
+                fields,
+                accessory_image_url,
+                accessory_alt_text,
+            },
+            ParsedBlockCard::Divider => Self::Divider,
+            ParsedBlockCard::Context { elements } => Self::Context { elements },
+            ParsedBlockCard::Image {
+                image_url,
+                alt_text,
+                title,
+            } => Self::Image {
+                image_url,
+                alt_text,
+                title,
+            },
+        }
+    }
+}
+
+/// Deterministic `remote/unfurl/...` dynamic asset key matching `fast_slack_ui::unfurl::unfurl_asset_key`.
+pub fn unfurl_asset_key(url: &str) -> String {
+    if url.starts_with("remote/") {
+        return url.to_string();
+    }
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in url.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("remote/unfurl/{hash:016x}")
+}
+
 pub fn reaction_emoji(kind: &str) -> String {
     crate::emoji::lookup_unicode_shortcode(kind)
         .unwrap_or_else(|| format!(":{}:", kind.trim_matches(':')))
@@ -626,7 +698,7 @@ fn stable_avatar_color(seed: &str) -> u32 {
     PALETTE[hash % PALETTE.len()]
 }
 
-fn format_timestamp(iso: &str) -> (String, String) {
+pub fn format_timestamp(iso: &str) -> (String, String) {
     if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
         let local = dt.with_timezone(&Local);
         let today = Local::now().date_naive();
@@ -748,6 +820,26 @@ mod tests {
                 original_w: Some(1280),
                 original_h: Some(720),
             }],
+            attachments: vec![serde_json::json!({
+                "service_name": "Linear",
+                "title": "ENG-123 Fix frame pacing",
+                "title_link": "https://linear.app/team/issue/ENG-123",
+                "text": "Keep p99 under 11ms",
+                "color": "#5E6AD2",
+                "thumb_url": "https://cdn.example.com/thumb.png"
+            })],
+            blocks: vec![
+                serde_json::json!({
+                    "type": "header",
+                    "text": { "type": "plain_text", "text": "Build Status" }
+                }),
+                serde_json::json!({
+                    "type": "section",
+                    "text": { "type": "mrkdwn", "text": "*All checks passed*" },
+                    "fields": [{ "type": "mrkdwn", "text": "Branch: main" }]
+                }),
+                serde_json::json!({ "type": "divider" }),
+            ],
             ..Default::default()
         };
         let msg = SlackMessage::from_slack(&raw, "C01", "U01", None, &users);
@@ -758,9 +850,19 @@ mod tests {
             att.thumb_url.as_deref(),
             Some("https://files.slack.com/shot_360.png")
         );
-        assert_eq!(att.thumb_asset_key, None);
+        assert_eq!(att.thumb_asset_key.as_deref(), Some("remote/thumb/F01"));
         assert_eq!(att.width, Some(1280));
         assert_eq!(att.height, Some(720));
+        assert_eq!(msg.unfurls.len(), 1);
+        assert_eq!(msg.unfurls[0].service_name.as_deref(), Some("Linear"));
+        assert_eq!(
+            msg.unfurls[0].title.as_deref(),
+            Some("ENG-123 Fix frame pacing")
+        );
+        assert_eq!(msg.blocks.len(), 3);
+        assert!(matches!(msg.blocks[0], BlockCard::Header { .. }));
+        assert!(matches!(msg.blocks[1], BlockCard::Section { .. }));
+        assert!(matches!(msg.blocks[2], BlockCard::Divider));
 
         let acct = WorkspaceAccount {
             team_id: "T99".into(),

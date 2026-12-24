@@ -1,5 +1,6 @@
 mod app;
 mod assets;
+mod auth_screen;
 mod components;
 mod composer;
 mod emoji_picker;

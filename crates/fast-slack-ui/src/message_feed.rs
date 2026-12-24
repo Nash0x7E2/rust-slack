@@ -176,7 +176,7 @@ impl SlackApp {
                     .cloned()
                     .unwrap_or_else(|| fast_slack_core::UserProfile::fallback(pid))
             });
-        let member_avatars: Vec<(String, String, u32)> = ch
+        let mut member_avatars: Vec<(String, String, u32)> = ch
             .filter(|c| c.kind != ChannelKind::Dm)
             .map(|c| {
                 c.member_ids
@@ -197,6 +197,11 @@ impl SlackApp {
                     .collect()
             })
             .unwrap_or_default();
+        if member_avatars.is_empty() && ch.is_some_and(|c| c.kind != ChannelKind::Dm && c.is_member)
+        {
+            let me = self.current_user_profile();
+            member_avatars.push((me.id.clone(), me.initials.clone(), me.avatar_color));
+        }
 
         div()
             .h(px(49.0))
@@ -239,6 +244,7 @@ impl SlackApp {
                     .child(
                         div()
                             .id("header-channel-title-btn")
+                            .min_w_0()
                             .px_1p5()
                             .py_0p5()
                             .rounded(px(6.0))
@@ -300,6 +306,8 @@ impl SlackApp {
                             })
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(18.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(t.text_primary)
@@ -337,7 +345,7 @@ impl SlackApp {
                             .channel_members
                             .get(&c.id)
                             .map(|m| m.len())
-                            .unwrap_or(c.member_ids.len());
+                            .unwrap_or_else(|| c.member_ids.len().max(c.member_count as usize));
                         d.child(
                             div()
                                 .id("header-members-btn")

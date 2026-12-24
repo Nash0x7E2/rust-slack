@@ -122,6 +122,8 @@ pub struct SlackConversation {
     pub purpose: ConversationTextField,
     #[serde(default)]
     pub unread_count_display: u32,
+    #[serde(default)]
+    pub num_members: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -1,6 +1,6 @@
 # Benchmark Report: `/Applications/Slack.app` vs. `fast_slack` (Pure Native Rust)
 
-- **Measured on:** 2026-12-21 20:18
+- **Measured on:** 2026-12-24 18:07
 - **Hardware:** Apple M4 Pro (24 GB unified memory), macOS 27.0.1 (`aarch64-apple-darwin`)
 - **Build:** `cargo build --release --bin fast_slack` (ThinLTO, stripped symbols, GPUI `0.2.2` Metal + `stream-chat-rs` + `getstream 0.2.1` SFU WebRTC)
 - **WebView / Browser Engine Check (`otool -L`):** **0 WebKit / JavaScriptCore / Electron / CEF links** (100% pure native Metal + CoreText + AppKit + CoreAudio)
@@ -9,27 +9,27 @@
 
 | Metric | `/Applications/Slack.app` (Electron) | `fast_slack` (Pure Native Rust) | Improvement |
 |---|---:|---:|---:|
-| **Total RSS Memory (all processes)** | 1172.4 MB | **70.5 MB** | **16.6× lower** |
-| **Physical Memory Footprint (`footprint`)** | 579.2 MB | **58.0 MB** | **10.0× lower** |
+| **Total RSS Memory (all processes)** | 855.5 MB | **106.8 MB** | **8.0× lower** |
+| **Physical Memory Footprint (`footprint`)** | 616.0 MB | **114.0 MB** | **5.4× lower** |
 | **OS Processes Spawned** | 7 | **1** | **7→1** |
-| **OS Threads** | 131 | **9** | **14.6× fewer** |
-| **Steady-State Idle CPU%** | 2.2% | **0.0%** | On-demand Metal rendering |
-| **On-Disk Footprint** | 273.0 MB | **20.8 MB** | **13.1× smaller** |
+| **OS Threads** | 139 | **13** | **10.7× fewer** |
+| **Steady-State Idle CPU%** | 0.1% | **0.4%** | On-demand Metal rendering |
+| **On-Disk Footprint** | 273.0 MB | **17.1 MB** | **16.0× smaller** |
 
 ### Slack.app Process Breakdown Captured
 `Slack, chrome_crashpad_handler, Slack Helper, Slack Helper, Slack Helper (Renderer), Slack Helper, Slack Helper`
 
 ## 120Hz Active Scroll Telemetry (`fast_slack --bench-scroll`)
 
-- **Rendered frames sampled:** `180`
-- **Average frame time:** `9.91 ms` (**~100.9 FPS**)
-- **p50 / p95 / p99 frame time:** `10.39 ms` / `10.44 ms` / `10.50 ms`
+- **Rendered frames sampled:** `179`
+- **Average frame time:** `9.42 ms` (**~106.1 FPS**)
+- **p50 / p95 / p99 frame time:** `8.33 ms` / `16.68 ms` / `16.69 ms`
 
 *(Note: macOS display vsync caps active animation frames at the attached monitor's refresh rate — 120Hz / 8.33ms on ProMotion displays, 60Hz / 16.67ms on 60Hz displays. When idle, GPUI renders 0 frames/sec.)*
 
 ## Native Linkage Verification (`otool -L target/release/fast_slack`)
 
-Linked macOS system frameworks (20 total, zero WebView/WebKit/JS engines):
+Linked macOS system frameworks (18 total, zero WebView/WebKit/JS engines):
 ```text
 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
 /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
@@ -46,8 +46,6 @@ Linked macOS system frameworks (20 total, zero WebView/WebKit/JS engines):
 /usr/lib/libobjc.A.dylib
 /System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
 /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
-/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
-/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
 /usr/lib/libiconv.2.dylib
 /System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
 /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices

@@ -34,6 +34,7 @@ struct CliArgs {
     token_mode: SlackTokenMode,
     trace_wire: bool,
     bench_scroll: bool,
+    demo_tour: bool,
     bounds: Option<(f32, f32, f32, f32)>,
     demo_send: Option<(u64, String)>,
 }
@@ -42,6 +43,7 @@ fn parse_args() -> CliArgs {
     let mut token_mode = SlackTokenMode::Auto;
     let mut trace_wire = false;
     let mut bench_scroll = false;
+    let mut demo_tour = false;
     let mut bounds: Option<(f32, f32, f32, f32)> = None;
     let mut demo_send: Option<(u64, String)> = None;
 
@@ -52,6 +54,7 @@ fn parse_args() -> CliArgs {
             "--as-user" | "--slack-as-user" => token_mode = SlackTokenMode::User,
             "--trace-wire" => trace_wire = true,
             "--bench-scroll" => bench_scroll = true,
+            "--demo-tour" => demo_tour = true,
             "--left" => bounds = Some((24.0, 56.0, 710.0, 840.0)),
             "--right" => bounds = Some((746.0, 56.0, 710.0, 840.0)),
             "--bounds" => {
@@ -80,6 +83,7 @@ fn parse_args() -> CliArgs {
         token_mode,
         trace_wire,
         bench_scroll,
+        demo_tour,
         bounds,
         demo_send,
     }
@@ -90,6 +94,7 @@ fn main() {
         token_mode,
         trace_wire,
         bench_scroll,
+        demo_tour,
         bounds: bounds_override,
         demo_send,
     } = parse_args();
@@ -125,6 +130,7 @@ fn main() {
                         token_mode,
                         trace_wire,
                         bench_scroll,
+                        demo_tour,
                         demo_send_clone,
                         window,
                         cx,

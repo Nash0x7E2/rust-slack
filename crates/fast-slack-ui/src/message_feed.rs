@@ -656,6 +656,7 @@ impl SlackApp {
             };
 
             return div()
+                .flex_none()
                 .px_5()
                 .pt_6()
                 .pb_4()
@@ -765,6 +766,7 @@ impl SlackApp {
         };
 
         div()
+            .flex_none()
             .px_5()
             .pt_6()
             .pb_4()

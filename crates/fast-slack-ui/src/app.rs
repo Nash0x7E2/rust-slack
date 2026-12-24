@@ -3,6 +3,7 @@ use crate::activity_view::{
     render_schedule_send_popover, render_threads_view,
 };
 use crate::assets::{register_avatar_alias, register_dynamic_asset};
+use crate::components::user_avatar;
 use crate::auth_screen::{
     AuthClickCallback, AuthScreenCallbacks, AuthScreenState, AuthStatus, AuthTab,
     copy_manifest_to_clipboard, friendly_auth_error, render_auth_screen,
@@ -115,6 +116,7 @@ pub struct SlackApp {
     pub notifications_muted: bool,
     pub status_error: Option<String>,
     pub status_notice: Option<String>,
+    pub live_notification: Option<ActivityItem>,
 
     // Workspaces & navigation
     pub workspaces: Vec<WorkspaceInfo>,
@@ -222,6 +224,7 @@ impl SlackApp {
         token_mode: SlackTokenMode,
         trace_wire: bool,
         bench_scroll: bool,
+        demo_tour: bool,
         demo_send: Option<(u64, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -561,6 +564,94 @@ impl SlackApp {
             .detach();
         }
 
+        // Optional `--demo-tour` choreography for reproducible side-by-side promo recordings
+        // (types real Markdown + @mention + jumbo emoji, then opens Profile panel, resizes splitter,
+        // and previews the rich DMs tab — zero macOS Accessibility permissions needed).
+        if demo_tour {
+            cx.spawn(async move |this, cx| {
+                // Wait for live workspace sync to settle
+                cx.background_executor()
+                    .timer(Duration::from_millis(2400))
+                    .await;
+
+                // Step 1: Type live Slack Markdown + @mention + emoji in the composer
+                let msg_text = "Live *Slack API* in _native Rust_ — `0 WebViews` <@U0CVAS64S5B> :rocket:";
+                for ch in msg_text.chars() {
+                    let s = ch.to_string();
+                    if this
+                        .update(cx, |app, cx| {
+                            app.composer_input
+                                .update(cx, |inp, cx| inp.insert_str(&s, cx));
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(28))
+                        .await;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(260))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    let msg = app.composer_input.read(cx).value().trim().to_string();
+                    if !msg.is_empty() {
+                        app.composer_input.update(cx, |inp, cx| inp.clear(cx));
+                        app.send_channel_message(msg, cx);
+                    }
+                });
+
+                // Step 2: Send a jumbo emoji follow-up
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.send_channel_message("👋".into(), cx);
+                });
+
+                // Step 3: Wait while Official Slack sends a real reply + triggers macOS notification & red New divider
+                cx.background_executor()
+                    .timer(Duration::from_millis(6200))
+                    .await;
+
+                // Step 4: Open clicked @Nash Profile side panel (keeping center feed clean on narrow half-screen)
+                let _ = this.update(cx, |app, cx| {
+                    app.sidebar_width = 210.0;
+                    app.right_pane_width = 300.0;
+                    app.open_user_profile("U0CVAS64S5B".into(), cx);
+                });
+
+                // Hold Profile panel cleanly, then smoothly demo resizable splitter
+                cx.background_executor()
+                    .timer(Duration::from_millis(2200))
+                    .await;
+                for w in (265..=320).step_by(5) {
+                    let wf = w as f32;
+                    let _ = this.update(cx, |app, cx| {
+                        app.right_pane_width = wf;
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(32))
+                        .await;
+                }
+
+                // Step 5: Showcase the rich DMs preview tab
+                cx.background_executor()
+                    .timer(Duration::from_millis(900))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.right_pane = RightPane::None;
+                    app.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                    app.active_nav = NavTab::Dms;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+
         // In `--bench-scroll` mode, drive a 120Hz scroll pump and report actual GPUI frame deltas.
         if bench_scroll {
             cx.spawn(async move |this, cx| {
@@ -626,6 +717,7 @@ impl SlackApp {
             notifications_muted: false,
             status_error: None,
             status_notice: None,
+            live_notification: None,
             workspaces: vec![placeholder_ws],
             workspace_accounts: Vec::new(),
             active_workspace_id: placeholder_ws_id,
@@ -1232,9 +1324,32 @@ impl SlackApp {
             }
             BackendUpdate::ActivityReceived(item) => {
                 if !self.activity_items.iter().any(|existing| existing.id == item.id) {
+                    let banner_item = item.unread.then(|| item.clone());
                     self.activity_items.insert(0, item);
                     if self.activity_items.len() > MAX_ACTIVITY_ITEMS {
                         self.activity_items.truncate(MAX_ACTIVITY_ITEMS);
+                    }
+                    if let Some(notif) = banner_item
+                        && !self.notifications_muted
+                    {
+                        let notif_id = notif.id.clone();
+                        self.live_notification = Some(notif);
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_secs(4))
+                                .await;
+                            let _ = this.update(cx, |app, cx| {
+                                if app
+                                    .live_notification
+                                    .as_ref()
+                                    .is_some_and(|n| n.id == notif_id)
+                                {
+                                    app.live_notification = None;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
                     }
                 }
             }
@@ -3331,6 +3446,94 @@ impl Render for SlackApp {
                             }),
                     ),
             )
+            // Live macOS-style in-app notification banner for incoming mentions & DMs
+            .when_some(self.live_notification.clone(), |d, notif| {
+                let target_ch = notif.channel_id.clone();
+                let initials = notif
+                    .actor_name
+                    .split_whitespace()
+                    .filter_map(|w| w.chars().next())
+                    .take(2)
+                    .collect::<String>()
+                    .to_uppercase();
+                let preview = notif
+                    .preview_text
+                    .replace(&format!("<@{}>", self.current_user_id), "@you")
+                    .replace(":fire:", "🔥")
+                    .replace(":rocket:", "🚀");
+                d.child(
+                    div()
+                        .id("live-notification-banner")
+                        .absolute()
+                        .top(px(50.0))
+                        .right(px(18.0))
+                        .w(px(336.0))
+                        .p_3()
+                        .rounded(px(12.0))
+                        .bg(rgba(0x161920F4))
+                        .border_1()
+                        .border_color(t.border)
+                        .shadow_lg()
+                        .flex()
+                        .items_start()
+                        .gap_2p5()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live_notification = None;
+                            this.select_channel(target_ch.clone(), cx);
+                        }))
+                        .child(
+                            user_avatar(
+                                &notif.actor_id,
+                                if initials.is_empty() { "SL".into() } else { initials },
+                                0x1264A3,
+                                36.0,
+                                8.0,
+                                13.0,
+                            )
+                            .flex_none(),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(rgb(0xFFFFFF))
+                                                .truncate()
+                                                .child(format!(
+                                                    "{} in #{}",
+                                                    notif.actor_name, notif.channel_name
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(t.text_muted)
+                                                .child("now"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .text_color(t.text_primary)
+                                        .truncate()
+                                        .child(preview),
+                                ),
+                        ),
+                )
+            })
             // Subtle floating notice toast (clipboard copy, scheduled, upload)
             .when_some(self.status_notice.as_deref(), |d, notice| {
                 d.child(

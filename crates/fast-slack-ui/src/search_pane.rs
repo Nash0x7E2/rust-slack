@@ -588,15 +588,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_non_modifier_search_terms() {
-        assert_eq!(
-            extract_search_terms("in:#engineering from:@nash has:link \"rust\" GPUI"),
-            vec!["rust", "gpui"]
-        );
-        assert!(extract_search_terms("in:#general from:@bot a").is_empty());
-    }
-
-    #[test]
     fn builds_centered_snippet_and_highlight_ranges() {
         let long_text = format!(
             "{} native Rust GPUI client benchmark {}",

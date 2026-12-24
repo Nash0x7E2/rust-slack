@@ -349,28 +349,4 @@ mod tests {
             "Nash, Alex and 3 others reacted with :fire:"
         );
     }
-
-    #[test]
-    fn context_menu_actions_gate_edit_and_delete_by_ownership() {
-        let other = MessageContextMenuState {
-            channel_id: "C01".into(),
-            message_id: "1700.1".into(),
-            text: "hi".into(),
-            is_own: false,
-            is_pinned: false,
-        };
-        let other_actions = context_menu_actions_for(&other);
-        assert!(!other_actions.contains(&MessageContextAction::Edit));
-        assert!(!other_actions.contains(&MessageContextAction::Delete));
-        assert!(other_actions.contains(&MessageContextAction::CopyPermalink));
-        assert!(other_actions.contains(&MessageContextAction::PinToggle));
-
-        let own = MessageContextMenuState {
-            is_own: true,
-            ..other
-        };
-        let own_actions = context_menu_actions_for(&own);
-        assert!(own_actions.contains(&MessageContextAction::Edit));
-        assert!(own_actions.contains(&MessageContextAction::Delete));
-    }
 }

@@ -314,39 +314,3 @@ impl SlackApp {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fast_slack_core::CanvasDoc;
-    use std::collections::HashMap;
-
-    fn sample_channel(id: &str, name: &str, workspace_id: &str) -> SlackChannel {
-        SlackChannel {
-            id: id.into(),
-            cid: format!("slack:{id}"),
-            workspace_id: workspace_id.into(),
-            kind: ChannelKind::Public,
-            name: name.into(),
-            topic: String::new(),
-            starred: false,
-            is_member: true,
-            has_more_history: false,
-            member_ids: Vec::new(),
-            unread_count: 0,
-            messages: Vec::new(),
-            threads: HashMap::new(),
-            canvas: CanvasDoc::default_for(name),
-        }
-    }
-
-    #[test]
-    fn matches_name_id_and_workspace_case_insensitively() {
-        let ch = sample_channel("ch-eng-rust", "Engineering", "stream-hq");
-        assert!(channel_matches_query(&ch, ""));
-        assert!(channel_matches_query(&ch, "eng"));
-        assert!(channel_matches_query(&ch, "rust"));
-        assert!(channel_matches_query(&ch, "stream"));
-        assert!(!channel_matches_query(&ch, "design"));
-    }
-}

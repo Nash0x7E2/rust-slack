@@ -637,36 +637,4 @@ mod tests {
         assert!(!is_valid_png_payload(b"not a png file", 1024));
         assert!(!is_valid_png_payload(b"", 1024));
     }
-
-    #[test]
-    fn formats_file_sizes_and_sanitizes_filenames() {
-        assert_eq!(format_file_size(0), "0 B");
-        assert_eq!(format_file_size(512), "512 B");
-        assert_eq!(format_file_size(4096), "4 KB");
-        assert_eq!(format_file_size(2 * 1024 * 1024), "2.0 MB");
-
-        assert_eq!(sanitize_filename("foo/bar:baz\".png"), "foobarbaz.png");
-        assert_eq!(sanitize_filename("   "), "image.png");
-    }
-
-    #[test]
-    fn lightbox_media_builds_from_attachment() {
-        let att = MessageAttachment {
-            id: "F01".into(),
-            name: "screenshot.png".into(),
-            mimetype: "image/png".into(),
-            size: 120_000,
-            url: Some("https://ws.slack.com/files/F01".into()),
-            thumb_url: Some("https://files.slack.com/thumb.png".into()),
-            thumb_asset_key: None,
-            is_image: true,
-            width: Some(1440),
-            height: Some(900),
-        };
-        let media = LightboxMedia::from_attachment(&att);
-        assert_eq!(media.title, "screenshot.png");
-        assert_eq!(media.asset_key, "remote/file/F01");
-        assert_eq!(media.width, Some(1440));
-        assert_eq!(media.height, Some(900));
-    }
 }

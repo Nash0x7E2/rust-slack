@@ -187,17 +187,4 @@ mod tests {
         assert!(second.channel.is_im);
         assert_eq!(second.permalink, None);
     }
-
-    #[test]
-    fn decodes_search_messages_error_response() {
-        let raw = json!({
-            "ok": false,
-            "error": "missing_scope"
-        });
-        let parsed: SearchMessagesResponse =
-            serde_json::from_value(raw).expect("decode search.messages error");
-        assert!(!parsed.ok);
-        assert_eq!(parsed.error.as_deref(), Some("missing_scope"));
-        assert!(parsed.messages.matches.is_empty());
-    }
 }

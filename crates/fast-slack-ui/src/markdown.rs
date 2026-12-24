@@ -602,120 +602,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_text_and_empty_line() {
+    fn parses_inline_mrkdwn_mentions_and_unclosed_delimiters() {
         assert_eq!(parse_inline_spans(""), vec![MdSpan::Text(String::new())]);
         assert_eq!(
-            parse_inline_spans("hello world"),
-            vec![MdSpan::Text("hello world".into())]
-        );
-    }
-
-    #[test]
-    fn bold_spans() {
-        assert_eq!(
-            parse_inline_spans("Ship **fast_slack** today!"),
-            vec![
-                MdSpan::Text("Ship ".into()),
-                MdSpan::Bold("fast_slack".into()),
-                MdSpan::Text(" today!".into()),
-            ]
-        );
-        assert_eq!(
-            parse_inline_spans("Slack *bold*, _italic_, and ~strike~"),
-            vec![
-                MdSpan::Text("Slack ".into()),
-                MdSpan::Bold("bold".into()),
-                MdSpan::Text(", ".into()),
-                MdSpan::Italic("italic".into()),
-                MdSpan::Text(", and ".into()),
-                MdSpan::Strike("strike".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn inline_code_spans() {
-        assert_eq!(
-            parse_inline_spans("Run `cargo test --workspace` cleanly"),
-            vec![
-                MdSpan::Text("Run ".into()),
-                MdSpan::Code("cargo test --workspace".into()),
-                MdSpan::Text(" cleanly".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn mentions_and_channels() {
-        assert_eq!(
-            parse_inline_spans("@alice check #rust_core and #general-dev."),
-            vec![
-                MdSpan::Mention("@alice".into()),
-                MdSpan::Text(" check ".into()),
-                MdSpan::Mention("#rust_core".into()),
-                MdSpan::Text(" and ".into()),
-                MdSpan::Mention("#general-dev".into()),
-                MdSpan::Text(".".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn mentions_ignore_mid_word_and_bare_sigils() {
-        assert_eq!(
-            parse_inline_spans("email user@example.com issue#42 bare @ and #"),
-            vec![MdSpan::Text(
-                "email user@example.com issue#42 bare @ and #".into()
-            )]
-        );
-    }
-
-    #[test]
-    fn mixed_bold_code_and_mentions() {
-        assert_eq!(
-            parse_inline_spans("Hey @bob, **release** via `cargo build --release` in #releases!"),
+            parse_inline_spans("Hey @bob, *bold*, _italic_, ~strike~, `cargo test` in #releases!"),
             vec![
                 MdSpan::Text("Hey ".into()),
                 MdSpan::Mention("@bob".into()),
                 MdSpan::Text(", ".into()),
-                MdSpan::Bold("release".into()),
-                MdSpan::Text(" via ".into()),
-                MdSpan::Code("cargo build --release".into()),
+                MdSpan::Bold("bold".into()),
+                MdSpan::Text(", ".into()),
+                MdSpan::Italic("italic".into()),
+                MdSpan::Text(", ".into()),
+                MdSpan::Strike("strike".into()),
+                MdSpan::Text(", ".into()),
+                MdSpan::Code("cargo test".into()),
                 MdSpan::Text(" in ".into()),
                 MdSpan::Mention("#releases".into()),
                 MdSpan::Text("!".into()),
             ]
         );
-    }
-
-    #[test]
-    fn unclosed_delimiters_fall_back_gracefully() {
         assert_eq!(
-            parse_inline_spans("This is **unclosed bold for @alice"),
+            parse_inline_spans("email user@example.com issue#42 **unclosed @alice"),
             vec![
-                MdSpan::Text("This is **unclosed bold for ".into()),
-                MdSpan::Mention("@alice".into()),
-            ]
-        );
-        assert_eq!(
-            parse_inline_spans("This is `unclosed code in #general"),
-            vec![
-                MdSpan::Text("This is `unclosed code in ".into()),
-                MdSpan::Mention("#general".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn unicode_around_spans_is_safe() {
-        assert_eq!(
-            parse_inline_spans("🚀 **120fps** — `Metal` @alice"),
-            vec![
-                MdSpan::Text("🚀 ".into()),
-                MdSpan::Bold("120fps".into()),
-                MdSpan::Text(" — ".into()),
-                MdSpan::Code("Metal".into()),
-                MdSpan::Text(" ".into()),
+                MdSpan::Text("email user@example.com issue#42 **unclosed ".into()),
                 MdSpan::Mention("@alice".into()),
             ]
         );

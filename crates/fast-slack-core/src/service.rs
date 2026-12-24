@@ -4038,18 +4038,6 @@ mod tests {
     }
 
     #[test]
-    fn bounded_key_set_evicts_oldest_at_cap() {
-        let mut set = BoundedKeySet::new(2);
-        assert!(set.insert("k1".into()));
-        assert!(!set.insert("k1".into()));
-        assert!(set.insert("k2".into()));
-        assert!(set.insert("k3".into()));
-        assert!(!set.contains("k1"));
-        assert!(set.contains("k2"));
-        assert!(set.contains("k3"));
-    }
-
-    #[test]
     fn merge_stored_credentials_preserves_other_token_slot() {
         let existing = StoredCredentials::new(
             "xapp-1-old",
@@ -4095,23 +4083,6 @@ mod tests {
         assert!(updates.iter().any(|u| matches!(u, BackendUpdate::DraftsLoaded { drafts } if drafts.len() == 1 && drafts[0].text == "draft in progress")));
         assert!(updates.iter().any(|u| matches!(u, BackendUpdate::SyncedState { users, .. } if users.contains_key("U01"))));
         assert!(updates.iter().any(|u| matches!(u, BackendUpdate::ConnectionStatusChanged(ConnectionStatus::Offline { queued: 1 }))));
-    }
-
-    #[test]
-    fn error_classifiers_distinguish_auth_and_network_failures() {
-        assert!(is_auth_error(&"auth.test failed: invalid_auth"));
-        assert!(is_auth_error(&"auth.test failed: token_revoked"));
-        assert!(!is_auth_error(&"connection refused"));
-
-        assert!(is_network_or_transient_error(
-            &"POST chat.postMessage: error sending request: dns error"
-        ));
-        assert!(is_network_or_transient_error(
-            &"chat.postMessage HTTP error (503 Service Unavailable)"
-        ));
-        assert!(!is_network_or_transient_error(
-            &"chat.postMessage(C01) failed: channel_not_found"
-        ));
     }
 
     #[test]

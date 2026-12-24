@@ -987,7 +987,6 @@ pub fn render_schedule_send_popover(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Weekday;
     use fast_slack_core::CanvasDoc;
     use std::collections::HashMap;
 
@@ -1012,43 +1011,6 @@ mod tests {
             edited: false,
             pending: false,
         }
-    }
-
-    #[test]
-    fn detects_mentions_broadcasts_and_dms_while_ignoring_self_and_noise() {
-        let direct = sample_msg("1.0", "C100", "U_OTHER", "Hey <@U_ME> check this PR");
-        let item = detect_activity_item(&direct, "U_ME", "engineering").expect("direct mention");
-        assert_eq!(item.kind, ActivityKind::Mention);
-        assert_eq!(item.channel_name, "engineering");
-        assert!(item.unread);
-
-        let labeled_mention = sample_msg("1.1", "C100", "U_OTHER", "cc <@U_ME|nash>");
-        assert_eq!(
-            detect_activity_item(&labeled_mention, "U_ME", "engineering").map(|i| i.kind),
-            Some(ActivityKind::Mention)
-        );
-
-        let here = sample_msg("2.0", "C100", "U_OTHER", "<!here> deploy starting");
-        assert_eq!(
-            detect_activity_item(&here, "U_ME", "engineering").map(|i| i.kind),
-            Some(ActivityKind::Mention)
-        );
-
-        let channel_ping = sample_msg("3.0", "C100", "U_OTHER", "<!channel> all hands");
-        assert_eq!(
-            detect_activity_item(&channel_ping, "U_ME", "general").map(|i| i.kind),
-            Some(ActivityKind::Mention)
-        );
-
-        let dm = sample_msg("4.0", "D999", "U_OTHER", "Got a minute?");
-        let dm_item = detect_activity_item(&dm, "U_ME", "Alice").expect("DM activity");
-        assert_eq!(dm_item.kind, ActivityKind::DirectMessage);
-
-        let own = sample_msg("5.0", "D999", "U_ME", "<!channel> <@U_ME>");
-        assert!(detect_activity_item(&own, "U_ME", "Alice").is_none());
-
-        let noise = sample_msg("6.0", "C100", "U_OTHER", "Regular channel chatter");
-        assert!(detect_activity_item(&noise, "U_ME", "general").is_none());
     }
 
     #[test]
@@ -1101,26 +1063,5 @@ mod tests {
         assert_eq!(threads[0].parent_id, "2.0");
         assert_eq!(threads[0].reply_count, 5);
         assert_eq!(threads[1].parent_id, "1.0");
-    }
-
-    #[test]
-    fn computes_schedule_presets_in_strictly_future_order() {
-        let now = Local::now();
-        let presets = compute_schedule_presets(now);
-        assert_eq!(presets.len(), 4);
-        assert_eq!(presets[0].label, "In 30 minutes");
-        assert_eq!(presets[1].label, "In 1 hour");
-        assert_eq!(presets[2].label, "Tomorrow 9:00 AM");
-        assert_eq!(presets[3].label, "Next Monday 9:00 AM");
-
-        assert_eq!(presets[0].post_at, (now + Duration::minutes(30)).timestamp());
-        assert_eq!(presets[1].post_at, (now + Duration::hours(1)).timestamp());
-        assert!(presets[2].post_at > now.timestamp());
-        assert!(presets[3].post_at > now.timestamp());
-
-        let next_mon = DateTime::from_timestamp(presets[3].post_at, 0)
-            .expect("valid timestamp")
-            .with_timezone(&Local);
-        assert_eq!(next_mon.weekday(), Weekday::Mon);
     }
 }

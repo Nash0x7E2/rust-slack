@@ -5,6 +5,7 @@ pub mod files;
 pub mod models;
 pub mod oauth;
 pub mod search;
+pub mod users;
 
 pub use auth::{SlackCredentials, SlackTokenMode};
 pub use channels::*;
@@ -17,3 +18,4 @@ pub use files::{
 };
 pub use models::*;
 pub use search::*;
+pub use users::{build_set_presence_payload, build_set_status_payload};

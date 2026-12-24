@@ -9,16 +9,26 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { WallpaperBackdrop } from "./components/WallpaperBackdrop";
 import { FONT_DISPLAY, FONT_MONO, FONT_SANS } from "./fonts";
 
 /**
- * 30.00s (1800 frames @ 60fps, 1920x1080, silent) X & LinkedIn Demo:
- *   0.00s – 11.50s (0..690)    : Live side-by-side Slack Web API + Markdown + Unread New line + Notification
- *  11.50s – 18.00s (690..1080) : Profile side panel + Resizable splitter + Rich DMs preview tab
- *  18.00s – 23.00s (1080..1380): Cold Start speed race (Slack.app 2.95s vs Rust Slack 0.90s)
- *  23.00s – 30.00s (1380..1800): Head-to-head Memory, Size & Speed scorecard (7.0s hold)
+ * 30.00s (1800 frames @ 60fps, 1920x1080, silent) Minimal X & LinkedIn Demo:
+ *   Consistent spatial layout throughout: LEFT = Rust Slack, RIGHT = Slack.app
+ *
+ *   0.00s – 11.50s (0..690)    : Live 50/50 Slack API — wrapped live-formatted Markdown + @mention autocomplete + Notification + red New divider
+ *  11.50s – 17.50s (690..1050) : Spacious Profile panel (1180px left Rust Slack) + Resizable splitter + Rich DMs tab
+ *  17.50s – 22.50s (1050..1350): Cold Start speed race (LEFT = Rust Slack 0.90s, RIGHT = Slack.app 2.95s)
+ *  22.50s – 30.00s (1350..1800): Clean two-column End Screen (Benchmarks + Features Built)
  */
+
+const StudioBackdrop: React.FC = () => (
+  <AbsoluteFill
+    style={{
+      background:
+        "radial-gradient(1200px 680px at 50% -10%, rgba(56, 189, 248, 0.08), transparent 70%), #090B10",
+    }}
+  />
+);
 
 const LiveApiScene: React.FC = () => {
   const frame = useCurrentFrame();
@@ -26,123 +36,110 @@ const LiveApiScene: React.FC = () => {
   const t = frame / fps;
 
   const enter = spring({ frame, fps, config: { damping: 24, stiffness: 140 } });
-  const fadeOut = interpolate(frame, [672, 690], [1, 0], {
+  const fadeOut = interpolate(frame, [674, 690], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
 
-  const phaseTwo = t >= 5.8;
+  const phaseTwo = t >= 6.8;
   const captionTitle = phaseTwo
-    ? "Live Socket Mode · Red \"New\" Divider & macOS Notifications"
-    : "Real Slack Web API · Live Markdown, @Mentions & Jumbo Emoji";
+    ? "Live Socket Mode · Red \"New\" Divider & Notifications"
+    : "Real Slack Web API · Live Rich Composer, @Mentions & Markdown";
   const captionSub = phaseTwo
     ? "Real-time bidirectional sync between two Slack accounts"
-    : "Typing in Rust Slack → renders instantaneously in Slack.app";
+    : "Formats bold, italic, code & @mentions live as you type";
 
-  // Native 1800:1169 display aspect ratio -> 1440 x 935 inside 1920x1080
-  const w = 1440;
-  const h = 935;
+  // Native 1800:1169 display aspect ratio -> 1460 x 948 inside 1920x1080
+  const w = 1460;
+  const h = 948;
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT_SANS, opacity: fadeOut }}>
-      <WallpaperBackdrop blurPx={18} dimOpacity={0.28} />
+      <StudioBackdrop />
       <AbsoluteFill
         style={{
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          gap: 16,
-          transform: `translateY(${interpolate(enter, [0, 1], [14, 0])}px)`,
+          gap: 14,
+          transform: `translateY(${interpolate(enter, [0, 1], [12, 0])}px)`,
         }}
       >
-        {/* Top app comparison pills */}
+        {/* Consistent Header Pills: LEFT = Rust Slack, RIGHT = Slack.app */}
         <div
           style={{
             width: w,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            padding: "0 24px",
+            padding: "0 16px",
             boxSizing: "border-box",
           }}
         >
-          <div
-            style={{
-              backgroundColor: "rgba(14, 17, 24, 0.86)",
-              backdropFilter: "blur(20px)",
-              border: "1.5px solid rgba(74, 222, 128, 0.35)",
-              borderRadius: 999,
-              padding: "7px 20px",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 700, color: "#FFFFFF" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 21, fontWeight: 700, color: "#F8FAFC" }}>
               Rust Slack
             </span>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 600, color: "#4ADE80" }}>
+            <span
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 13.5,
+                fontWeight: 600,
+                color: "#4ADE80",
+                backgroundColor: "rgba(74, 222, 128, 0.12)",
+                border: "1px solid rgba(74, 222, 128, 0.30)",
+                borderRadius: 999,
+                padding: "3px 12px",
+              }}
+            >
               Native GPUI · 17.1 MB
             </span>
           </div>
 
-          <div
-            style={{
-              backgroundColor: "rgba(14, 17, 24, 0.86)",
-              backdropFilter: "blur(20px)",
-              border: "1.5px solid rgba(255, 255, 255, 0.14)",
-              borderRadius: 999,
-              padding: "7px 20px",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 700, color: "#FFFFFF" }}>
-              Slack.app
-            </span>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 600, color: "#FCA5A5" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 13.5,
+                fontWeight: 600,
+                color: "#FCA5A5",
+                backgroundColor: "rgba(248, 113, 113, 0.12)",
+                border: "1px solid rgba(248, 113, 113, 0.28)",
+                borderRadius: 999,
+                padding: "3px 12px",
+              }}
+            >
               Electron · 273 MB
+            </span>
+            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 21, fontWeight: 700, color: "#E2E8F0" }}>
+              Slack.app
             </span>
           </div>
         </div>
 
-        {/* Crisp Retina side-by-side live recording */}
         <div
           style={{
             width: w,
             height: h,
-            borderRadius: 16,
+            borderRadius: 14,
             overflow: "hidden",
             backgroundColor: "#0d0f14",
-            border: "1.5px solid rgba(255, 255, 255, 0.16)",
-            boxShadow: "0 28px 64px rgba(0, 0, 0, 0.55)",
+            border: "1px solid rgba(255, 255, 255, 0.14)",
+            boxShadow: "0 24px 60px rgba(0, 0, 0, 0.55)",
           }}
         >
           <OffthreadVideo
             src={staticFile("live_api_demo.mp4")}
-            startFrom={60}
+            startFrom={96}
             muted
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
         </div>
 
-        {/* Dynamic bottom callout */}
-        <div
-          style={{
-            backgroundColor: "rgba(14, 17, 24, 0.86)",
-            backdropFilter: "blur(20px)",
-            border: "1.5px solid rgba(255, 255, 255, 0.12)",
-            borderRadius: 999,
-            padding: "8px 26px",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          <span style={{ fontSize: 17, fontWeight: 600, color: "#F8FAFC" }}>{captionTitle}</span>
-          <span style={{ fontSize: 15, color: "rgba(203, 213, 225, 0.72)" }}>· {captionSub}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 16.5, fontWeight: 600, color: "#F8FAFC" }}>{captionTitle}</span>
+          <span style={{ fontSize: 15, color: "rgba(148, 163, 184, 0.85)" }}>· {captionSub}</span>
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
@@ -154,98 +151,105 @@ const ProfileAndDmsScene: React.FC = () => {
   const { fps } = useVideoConfig();
   const t = frame / fps;
 
-  const fadeIn = interpolate(frame, [0, 14], [0, 1], {
+  const fadeIn = interpolate(frame, [0, 12], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const fadeOut = interpolate(frame, [372, 390], [1, 0], {
+  const fadeOut = interpolate(frame, [344, 360], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
 
-  const inDms = t >= 4.2;
-  const label = inDms
-    ? "Rich DMs Inbox · Message Previews, Live Avatars & Unread Badges"
-    : "Clickable @Mentions · Live Profile Side Panel & Resizable Splitters";
-
-  const w = 1440;
-  const h = 935;
+  const inDms = t >= 3.4;
+  const w = 1460;
+  const h = 948;
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT_SANS, opacity: fadeIn * fadeOut }}>
-      <WallpaperBackdrop blurPx={18} dimOpacity={0.28} />
+      <StudioBackdrop />
       <AbsoluteFill
         style={{
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          gap: 16,
+          gap: 14,
         }}
       >
         <div
           style={{
-            backgroundColor: "rgba(14, 17, 24, 0.86)",
-            backdropFilter: "blur(20px)",
-            border: "1.5px solid rgba(255, 255, 255, 0.14)",
-            borderRadius: 999,
-            padding: "7px 24px",
-            fontSize: 18,
-            fontWeight: 600,
-            color: "#F8FAFC",
+            width: w,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            padding: "0 16px",
+            boxSizing: "border-box",
           }}
         >
-          {inDms ? "Direct Messages & Unread Badges" : "Native Profile Panel & Resizable Splitters"}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 21, fontWeight: 700, color: "#F8FAFC" }}>
+              Rust Slack
+            </span>
+            <span
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 13.5,
+                fontWeight: 600,
+                color: "#38BDF8",
+                backgroundColor: "rgba(56, 189, 248, 0.12)",
+                border: "1px solid rgba(56, 189, 248, 0.30)",
+                borderRadius: 999,
+                padding: "3px 12px",
+              }}
+            >
+              {inDms ? "Rich DMs Inbox" : "Clickable @Mention Profile & Splitters"}
+            </span>
+          </div>
+
+          <span style={{ fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: "rgba(226, 232, 240, 0.72)" }}>
+            Slack.app
+          </span>
         </div>
 
         <div
           style={{
             width: w,
             height: h,
-            borderRadius: 16,
+            borderRadius: 14,
             overflow: "hidden",
             backgroundColor: "#0d0f14",
-            border: "1.5px solid rgba(255, 255, 255, 0.16)",
-            boxShadow: "0 28px 64px rgba(0, 0, 0, 0.55)",
+            border: "1px solid rgba(255, 255, 255, 0.14)",
+            boxShadow: "0 24px 60px rgba(0, 0, 0, 0.55)",
           }}
         >
           <OffthreadVideo
-            src={staticFile("live_api_demo.mp4")}
-            startFrom={750}
+            src={staticFile("live_profile_demo.mp4")}
+            startFrom={90}
             muted
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
         </div>
 
-        <div
-          style={{
-            backgroundColor: "rgba(14, 17, 24, 0.86)",
-            backdropFilter: "blur(20px)",
-            border: "1.5px solid rgba(255, 255, 255, 0.12)",
-            borderRadius: 999,
-            padding: "8px 26px",
-            fontSize: 17,
-            fontWeight: 500,
-            color: "rgba(241, 245, 249, 0.92)",
-          }}
-        >
-          {label}
+        <div style={{ fontSize: 16.5, fontWeight: 500, color: "#E2E8F0" }}>
+          {inDms
+            ? "Rich DMs Tab · Live avatars, message previews, timestamps & unread badges"
+            : "Native Profile Side Panel · Live user info, Message CTA & 120Hz resizable splitters"}
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
   );
 };
 
-const ColdStartCompactScene: React.FC = () => {
+const ColdStartConsistentScene: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
 
-  const fadeIn = interpolate(frame, [0, 14], [0, 1], {
+  const fadeIn = interpolate(frame, [0, 12], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const fadeOut = interpolate(frame, [282, 300], [1, 0], {
+  const fadeOut = interpolate(frame, [284, 300], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -261,7 +265,7 @@ const ColdStartCompactScene: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT_SANS, opacity: fadeIn * fadeOut }}>
-      <WallpaperBackdrop blurPx={22} dimOpacity={0.30} />
+      <StudioBackdrop />
       <AbsoluteFill
         style={{
           display: "flex",
@@ -274,18 +278,19 @@ const ColdStartCompactScene: React.FC = () => {
         <div
           style={{
             fontFamily: FONT_DISPLAY,
-            fontSize: 34,
+            fontSize: 32,
             fontWeight: 700,
             color: "#F8FAFC",
             letterSpacing: "-0.02em",
-            marginBottom: 28,
+            marginBottom: 26,
           }}
         >
           Cold Start Speed Race · Apple M4 Pro
         </div>
 
+        {/* CONSISTENT SIDES: LEFT = Rust Slack, RIGHT = Slack.app */}
         <div style={{ display: "flex", flexDirection: "row", gap: 40 }}>
-          {/* LEFT: Official Slack */}
+          {/* LEFT: Rust Slack */}
           <div style={{ width: cardW, display: "flex", flexDirection: "column" }}>
             <div
               style={{
@@ -296,83 +301,17 @@ const ColdStartCompactScene: React.FC = () => {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 700, color: "#FFF" }}>
-                  Slack.app
-                </span>
-                <span
-                  style={{
-                    fontFamily: FONT_MONO,
-                    fontSize: 15,
-                    fontWeight: 700,
-                    color: "#FCA5A5",
-                    backgroundColor: "rgba(248, 113, 113, 0.16)",
-                    border: "1px solid rgba(248, 113, 113, 0.32)",
-                    borderRadius: 8,
-                    padding: "3px 10px",
-                  }}
-                >
-                  855.5 MB RAM
-                </span>
-              </div>
-              <div
-                style={{
-                  fontFamily: FONT_MONO,
-                  fontVariantNumeric: "tabular-nums",
-                  fontSize: 22,
-                  fontWeight: 700,
-                  color: slackDone ? "#FCD34D" : "#F8FAFC",
-                  backgroundColor: "rgba(14, 17, 24, 0.86)",
-                  border: "1.5px solid rgba(255, 255, 255, 0.14)",
-                  borderRadius: 10,
-                  padding: "5px 16px",
-                  minWidth: 112,
-                  textAlign: "center",
-                }}
-              >
-                {Math.min(elapsed, slackReady).toFixed(2)}s
-              </div>
-            </div>
-            <div
-              style={{
-                width: cardW,
-                height: cardH,
-                borderRadius: 14,
-                overflow: "hidden",
-                border: "1.5px solid rgba(255, 255, 255, 0.14)",
-                boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
-              }}
-            >
-              <OffthreadVideo
-                src={staticFile("slack_cold.mp4")}
-                startFrom={24}
-                muted
-                style={{ width: "100%", height: "100%", objectFit: "cover" }}
-              />
-            </div>
-          </div>
-
-          {/* RIGHT: Rust Slack */}
-          <div style={{ width: cardW, display: "flex", flexDirection: "column" }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: 14,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 700, color: "#FFF" }}>
+                <span style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 700, color: "#FFF" }}>
                   Rust Slack
                 </span>
                 <span
                   style={{
                     fontFamily: FONT_MONO,
-                    fontSize: 15,
+                    fontSize: 14,
                     fontWeight: 700,
                     color: "#4ADE80",
-                    backgroundColor: "rgba(74, 222, 128, 0.16)",
-                    border: "1px solid rgba(74, 222, 128, 0.35)",
+                    backgroundColor: "rgba(74, 222, 128, 0.14)",
+                    border: "1px solid rgba(74, 222, 128, 0.32)",
                     borderRadius: 8,
                     padding: "3px 10px",
                   }}
@@ -387,13 +326,13 @@ const ColdStartCompactScene: React.FC = () => {
                   fontSize: 22,
                   fontWeight: 700,
                   color: rustDone ? "#4ADE80" : "#F8FAFC",
-                  backgroundColor: "rgba(14, 17, 24, 0.86)",
+                  backgroundColor: "#11141C",
                   border: rustDone
-                    ? "1.5px solid rgba(74, 222, 128, 0.5)"
+                    ? "1.5px solid rgba(74, 222, 128, 0.50)"
                     : "1.5px solid rgba(255, 255, 255, 0.14)",
                   borderRadius: 10,
                   padding: "5px 16px",
-                  minWidth: 112,
+                  minWidth: 108,
                   textAlign: "center",
                 }}
               >
@@ -404,12 +343,12 @@ const ColdStartCompactScene: React.FC = () => {
               style={{
                 width: cardW,
                 height: cardH,
-                borderRadius: 14,
+                borderRadius: 12,
                 overflow: "hidden",
                 border: rustDone
-                  ? "1.5px solid rgba(74, 222, 128, 0.48)"
-                  : "1.5px solid rgba(255, 255, 255, 0.14)",
-                boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
+                  ? "1.5px solid rgba(74, 222, 128, 0.45)"
+                  : "1px solid rgba(255, 255, 255, 0.14)",
+                boxShadow: "0 20px 48px rgba(0, 0, 0, 0.45)",
               }}
             >
               <OffthreadVideo
@@ -420,20 +359,75 @@ const ColdStartCompactScene: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* RIGHT: Official Slack */}
+          <div style={{ width: cardW, display: "flex", flexDirection: "column" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 14,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 700, color: "#FFF" }}>
+                  Slack.app
+                </span>
+                <span
+                  style={{
+                    fontFamily: FONT_MONO,
+                    fontSize: 14,
+                    fontWeight: 700,
+                    color: "#FCA5A5",
+                    backgroundColor: "rgba(248, 113, 113, 0.14)",
+                    border: "1px solid rgba(248, 113, 113, 0.30)",
+                    borderRadius: 8,
+                    padding: "3px 10px",
+                  }}
+                >
+                  855.5 MB RAM
+                </span>
+              </div>
+              <div
+                style={{
+                  fontFamily: FONT_MONO,
+                  fontVariantNumeric: "tabular-nums",
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: slackDone ? "#FCD34D" : "#F8FAFC",
+                  backgroundColor: "#11141C",
+                  border: "1.5px solid rgba(255, 255, 255, 0.14)",
+                  borderRadius: 10,
+                  padding: "5px 16px",
+                  minWidth: 108,
+                  textAlign: "center",
+                }}
+              >
+                {Math.min(elapsed, slackReady).toFixed(2)}s
+              </div>
+            </div>
+            <div
+              style={{
+                width: cardW,
+                height: cardH,
+                borderRadius: 12,
+                overflow: "hidden",
+                border: "1px solid rgba(255, 255, 255, 0.14)",
+                boxShadow: "0 20px 48px rgba(0, 0, 0, 0.45)",
+              }}
+            >
+              <OffthreadVideo
+                src={staticFile("slack_cold.mp4")}
+                startFrom={24}
+                muted
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            </div>
+          </div>
         </div>
 
-        <div
-          style={{
-            marginTop: 28,
-            backgroundColor: "rgba(14, 17, 24, 0.86)",
-            border: "1.5px solid rgba(74, 222, 128, 0.35)",
-            borderRadius: 999,
-            padding: "8px 28px",
-            fontSize: 19,
-            fontWeight: 600,
-            color: "#F8FAFC",
-          }}
-        >
+        <div style={{ marginTop: 26, fontSize: 18, fontWeight: 600, color: "#E2E8F0" }}>
           <span style={{ color: "#4ADE80" }}>3.3× faster cold start</span> · 50ms first frame · 0 WebViews
         </div>
       </AbsoluteFill>
@@ -441,28 +435,59 @@ const ColdStartCompactScene: React.FC = () => {
   );
 };
 
-interface MetricCard {
+interface MetricRow {
   label: string;
-  after: string;
-  before: string;
+  rust: string;
+  slack: string;
   delta: string;
-  delayFrames: number;
 }
 
-const LIVE_METRICS: MetricCard[] = [
-  { label: "Total RAM (RSS)", after: "106.8 MB", before: "855.5 MB", delta: "8.0× lower", delayFrames: 8 },
-  { label: "Physical Footprint", after: "114.0 MB", before: "616.0 MB", delta: "5.4× lower", delayFrames: 16 },
-  { label: "App Size on Disk", after: "17.1 MB", before: "273.0 MB", delta: "16.0× smaller", delayFrames: 24 },
-  { label: "Cold Start (Ready)", after: "0.90 s", before: "2.95 s", delta: "3.3× faster", delayFrames: 32 },
-  { label: "Processes / Threads", after: "1 / 13", before: "7 / 139", delta: "10.7× fewer", delayFrames: 40 },
-  { label: "Frame Pacing", after: "8.33 ms", before: "Electron DOM", delta: "120Hz Metal", delayFrames: 48 },
+const METRIC_ROWS: MetricRow[] = [
+  { label: "Total RAM (RSS)", rust: "106.8 MB", slack: "855.5 MB", delta: "8.0× lower" },
+  { label: "Physical Footprint", rust: "114.0 MB", slack: "616.0 MB", delta: "5.4× lower" },
+  { label: "App Size on Disk", rust: "17.1 MB", slack: "273.0 MB", delta: "16.0× smaller" },
+  { label: "Cold Start (Ready)", rust: "0.90 s", slack: "2.95 s", delta: "3.3× faster" },
+  { label: "Processes / Threads", rust: "1 / 13", slack: "7 / 139", delta: "10.7× fewer" },
+  { label: "Scroll & WebViews", rust: "8.3ms · 0", slack: "Electron", delta: "120Hz Metal" },
 ];
 
-const ScorecardScene: React.FC = () => {
+interface FeatureBullet {
+  title: string;
+  detail: string;
+}
+
+const FEATURE_BULLETS: FeatureBullet[] = [
+  {
+    title: "Real Slack Web API + Socket Mode",
+    detail: "Live channels, DMs, threads, reactions & edits across real Slack workspaces",
+  },
+  {
+    title: "WYSIWYG Composer & Full Markdown",
+    detail: "Live bold/italic/code, @/#/: autocomplete, jumbo emoji & collapsible toolbar",
+  },
+  {
+    title: "Unreads, Notifications & Profiles",
+    detail: "Red \"New\" divider, unread badges, macOS alerts, clickable @mention Profiles",
+  },
+  {
+    title: "Media, Search & Channel Details",
+    detail: "Inline images, lightbox, ⌘V screenshot uploads, ⌘F search, pins & members",
+  },
+  {
+    title: "Auth, Multi-Workspace & Splitters",
+    detail: "OAuth v2 + macOS Keychain, Sign Out / Switch Account, 120Hz resizable panes",
+  },
+  {
+    title: "Offline-First SQLite WAL Cache",
+    detail: "Instant cold-start hydration, persistent drafts & automatic outbox flush",
+  },
+];
+
+const TwoColumnEndScreen: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const fadeIn = interpolate(frame, [0, 18], [0, 1], {
+  const fadeIn = interpolate(frame, [0, 16], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -470,28 +495,29 @@ const ScorecardScene: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT_SANS, opacity: fadeIn }}>
-      <WallpaperBackdrop blurPx={34} dimOpacity={0.46} />
+      <StudioBackdrop />
       <AbsoluteFill
         style={{
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          padding: "56px 110px",
+          padding: "52px 88px",
         }}
       >
+        {/* Minimal Punchy Header */}
         <div
           style={{
             textAlign: "center",
-            marginBottom: 48,
-            transform: `translateY(${interpolate(headerSpring, [0, 1], [18, 0])}px)`,
+            marginBottom: 42,
+            transform: `translateY(${interpolate(headerSpring, [0, 1], [14, 0])}px)`,
             opacity: interpolate(headerSpring, [0, 1], [0, 1]),
           }}
         >
           <div
             style={{
               fontFamily: FONT_DISPLAY,
-              fontSize: 56,
+              fontSize: 52,
               fontWeight: 700,
               color: "#F8FAFC",
               letterSpacing: "-0.03em",
@@ -499,93 +525,254 @@ const ScorecardScene: React.FC = () => {
             }}
           >
             Real Slack API.{" "}
-            <span style={{ color: "#4ADE80" }}>8× less RAM.</span>{" "}
-            <span style={{ color: "#38BDF8" }}>16× smaller.</span>
+            <span style={{ color: "#4ADE80" }}>Native Rust.</span>{" "}
+            <span style={{ color: "#38BDF8" }}>Zero Electron.</span>
           </div>
           <div
             style={{
-              marginTop: 14,
-              fontSize: 22,
-              fontWeight: 400,
-              color: "rgba(226, 232, 240, 0.80)",
+              marginTop: 12,
+              fontSize: 20,
+              color: "rgba(148, 163, 184, 0.90)",
             }}
           >
-            Measured head-to-head on Apple M4 Pro · Native Rust (GPUI) · Zero WebViews · Open Source
+            Measured head-to-head on Apple M4 Pro · Built with GPUI on Metal · Open Source
           </div>
         </div>
 
+        {/* Clean Two-Column Layout: Left = Benchmarks, Right = Features */}
         <div
           style={{
+            width: "100%",
+            maxWidth: 1680,
             display: "grid",
-            gridTemplateColumns: "repeat(3, 520px)",
-            gap: 28,
+            gridTemplateColumns: "1fr 1fr",
+            gap: 40,
+            alignItems: "stretch",
           }}
         >
-          {LIVE_METRICS.map((m) => {
-            const s = spring({
-              frame: Math.max(0, frame - m.delayFrames),
-              fps,
-              config: { damping: 22, stiffness: 150 },
-            });
-            return (
-              <div
-                key={m.label}
+          {/* LEFT COLUMN: Head-to-Head Benchmarks */}
+          <div
+            style={{
+              backgroundColor: "#11141C",
+              border: "1px solid rgba(255, 255, 255, 0.10)",
+              borderRadius: 18,
+              padding: "28px 32px",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                paddingBottom: 16,
+                borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                marginBottom: 8,
+              }}
+            >
+              <span
                 style={{
-                  backgroundColor: "rgba(14, 16, 22, 0.84)",
-                  backdropFilter: "blur(28px)",
-                  border: "1.5px solid rgba(255, 255, 255, 0.12)",
-                  borderRadius: 20,
-                  padding: "26px 30px",
-                  height: 224,
-                  boxSizing: "border-box",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  boxShadow: "0 16px 40px rgba(0, 0, 0, 0.36)",
-                  transform: `translateY(${interpolate(s, [0, 1], [22, 0])}px)`,
-                  opacity: interpolate(s, [0, 1], [0, 1]),
+                  fontFamily: FONT_DISPLAY,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: "#F8FAFC",
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 18, fontWeight: 500, color: "rgba(203, 213, 225, 0.88)" }}>
-                    {m.label}
-                  </span>
-                  <span
+                Rust Slack vs Slack.app
+              </span>
+              <span
+                style={{
+                  fontFamily: FONT_MONO,
+                  fontSize: 13,
+                  color: "rgba(148, 163, 184, 0.85)",
+                }}
+              >
+                Apple M4 Pro · macOS
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.25fr 0.9fr 0.9fr 0.9fr",
+                  padding: "6px 4px 10px",
+                  fontFamily: FONT_MONO,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  color: "rgba(148, 163, 184, 0.72)",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                }}
+              >
+                <span>Metric</span>
+                <span>Rust Slack</span>
+                <span>Slack.app</span>
+                <span style={{ textAlign: "right" }}>Impact</span>
+              </div>
+              {METRIC_ROWS.map((row, idx) => {
+                const s = spring({
+                  frame: Math.max(0, frame - (8 + idx * 6)),
+                  fps,
+                  config: { damping: 24, stiffness: 160 },
+                });
+                return (
+                  <div
+                    key={row.label}
                     style={{
-                      fontFamily: FONT_MONO,
-                      fontSize: 14,
-                      fontWeight: 700,
-                      color: "#4ADE80",
-                      backgroundColor: "rgba(74, 222, 128, 0.14)",
-                      padding: "4px 12px",
-                      borderRadius: 10,
+                      display: "grid",
+                      gridTemplateColumns: "1.25fr 0.9fr 0.9fr 0.9fr",
+                      alignItems: "center",
+                      padding: "16px 4px",
+                      borderBottom:
+                        idx < METRIC_ROWS.length - 1
+                          ? "1px solid rgba(255, 255, 255, 0.06)"
+                          : "none",
+                      opacity: interpolate(s, [0, 1], [0, 1]),
+                      transform: `translateY(${interpolate(s, [0, 1], [10, 0])}px)`,
                     }}
                   >
-                    {m.delta}
-                  </span>
-                </div>
+                    <span style={{ fontSize: 17, fontWeight: 500, color: "#CBD5E1" }}>
+                      {row.label}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: FONT_MONO,
+                        fontSize: 20,
+                        fontWeight: 700,
+                        color: "#FFFFFF",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {row.rust}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: FONT_MONO,
+                        fontSize: 16,
+                        color: "#FCA5A5",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {row.slack}
+                    </span>
+                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                      <span
+                        style={{
+                          fontFamily: FONT_MONO,
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          color: "#4ADE80",
+                          backgroundColor: "rgba(74, 222, 128, 0.12)",
+                          padding: "4px 10px",
+                          borderRadius: 8,
+                        }}
+                      >
+                        {row.delta}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-                <div
-                  style={{
-                    fontFamily: FONT_DISPLAY,
-                    fontSize: 58,
-                    fontWeight: 700,
-                    color: "#FFFFFF",
-                    letterSpacing: "-0.03em",
-                    lineHeight: 1.0,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {m.after}
-                </div>
+          {/* RIGHT COLUMN: Features Built */}
+          <div
+            style={{
+              backgroundColor: "#11141C",
+              border: "1px solid rgba(255, 255, 255, 0.10)",
+              borderRadius: 18,
+              padding: "28px 34px",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                paddingBottom: 16,
+                borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                marginBottom: 8,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: FONT_DISPLAY,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: "#F8FAFC",
+                }}
+              >
+                What Works Today
+              </span>
+              <span
+                style={{
+                  fontFamily: FONT_MONO,
+                  fontSize: 13,
+                  color: "#38BDF8",
+                }}
+              >
+                experimental-slack-api
+              </span>
+            </div>
 
-                <div style={{ fontSize: 18, color: "rgba(148, 163, 184, 0.88)" }}>
-                  Slack.app:{" "}
-                  <span style={{ color: "#FCA5A5", fontWeight: 600 }}>{m.before}</span>
-                </div>
-              </div>
-            );
-          })}
+            <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingTop: 6 }}>
+              {FEATURE_BULLETS.map((item, idx) => {
+                const s = spring({
+                  frame: Math.max(0, frame - (12 + idx * 6)),
+                  fps,
+                  config: { damping: 24, stiffness: 160 },
+                });
+                return (
+                  <div
+                    key={item.title}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 14,
+                      opacity: interpolate(s, [0, 1], [0, 1]),
+                      transform: `translateY(${interpolate(s, [0, 1], [10, 0])}px)`,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 22,
+                        height: 22,
+                        marginTop: 2,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(74, 222, 128, 0.14)",
+                        border: "1px solid rgba(74, 222, 128, 0.38)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: "#4ADE80",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                      }}
+                    >
+                      ✓
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span style={{ fontSize: 17.5, fontWeight: 600, color: "#F8FAFC" }}>
+                        {item.title}
+                      </span>
+                      <span style={{ fontSize: 14.5, color: "rgba(148, 163, 184, 0.88)", lineHeight: 1.35 }}>
+                        {item.detail}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
@@ -594,21 +781,21 @@ const ScorecardScene: React.FC = () => {
 
 export const SlackApiDemo30s: React.FC = () => {
   return (
-    <AbsoluteFill style={{ backgroundColor: "#0a0b10" }}>
+    <AbsoluteFill style={{ backgroundColor: "#090B10" }}>
       <Sequence from={0} durationInFrames={690}>
         <LiveApiScene />
       </Sequence>
 
-      <Sequence from={690} durationInFrames={390}>
+      <Sequence from={690} durationInFrames={360}>
         <ProfileAndDmsScene />
       </Sequence>
 
-      <Sequence from={1080} durationInFrames={300}>
-        <ColdStartCompactScene />
+      <Sequence from={1050} durationInFrames={300}>
+        <ColdStartConsistentScene />
       </Sequence>
 
-      <Sequence from={1380} durationInFrames={420}>
-        <ScorecardScene />
+      <Sequence from={1350} durationInFrames={450}>
+        <TwoColumnEndScreen />
       </Sequence>
     </AbsoluteFill>
   );

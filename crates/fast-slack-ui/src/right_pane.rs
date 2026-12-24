@@ -606,15 +606,21 @@ impl SlackApp {
         let copy_uid = profile.id.clone();
         let local_time = chrono::Local::now().format("%-I:%M %p local time").to_string();
 
+        let avatar_size = if self.right_pane_width < 340.0 {
+            132.0
+        } else {
+            172.0
+        };
+
         div()
             .id("profile-pane-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_5()
+            .p_4()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3p5()
             // Large centered Slack profile photo
             .child(
                 div()
@@ -626,9 +632,9 @@ impl SlackApp {
                         &profile.id,
                         profile.initials.clone(),
                         profile.avatar_color,
-                        180.0,
+                        avatar_size,
                         12.0,
-                        54.0,
+                        48.0,
                     )),
             )
             // Name, title, presence & custom status

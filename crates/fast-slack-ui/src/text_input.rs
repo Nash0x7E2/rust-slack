@@ -1,7 +1,10 @@
+use crate::theme::SlackTheme;
+use fast_slack_core::expand_shortcodes_in_text;
 use gpui::{
-    ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent, SharedString,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, SharedString, Window, div, prelude::*, px, rgba,
 };
+use std::collections::HashMap;
 
 /// Event emitted by `SlackTextInput` when the user edits text or presses Enter.
 #[derive(Debug, Clone)]
@@ -16,6 +19,7 @@ pub enum TextInputEvent {
 }
 
 /// Lightweight, 100% pure-native GPUI text input with theme-aware colors,
+/// word wrapping, live Slack mrkdwn/@mention preview in multiline composers,
 /// cursor navigation, clipboard copy/paste, Shift+Enter newlines, and zero bloat.
 pub struct SlackTextInput {
     focus_handle: FocusHandle,
@@ -23,10 +27,18 @@ pub struct SlackTextInput {
     cursor_byte: usize,
     placeholder: SharedString,
     multiline: bool,
+    rich_mrkdwn: bool,
     autocomplete_open: bool,
     text_color: Hsla,
     placeholder_color: Hsla,
     caret_color: Hsla,
+    link_blue: Hsla,
+    mention_bg: Hsla,
+    code_bg: Hsla,
+    code_fg: Hsla,
+    code_border: Hsla,
+    mention_names: HashMap<String, String>,
+    channel_names: HashMap<String, String>,
 }
 
 impl SlackTextInput {
@@ -35,16 +47,25 @@ impl SlackTextInput {
         multiline: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        let t = SlackTheme::midnight_dark();
         Self {
             focus_handle: cx.focus_handle(),
             value: String::new(),
             cursor_byte: 0,
             placeholder: placeholder.into(),
             multiline,
+            rich_mrkdwn: multiline,
             autocomplete_open: false,
-            text_color: rgb(0xD1D2D3).into(),
-            placeholder_color: rgb(0x9A9B9E).into(),
-            caret_color: rgb(0x1D9BD1).into(),
+            text_color: t.text_primary,
+            placeholder_color: t.text_muted,
+            caret_color: t.link_blue,
+            link_blue: t.link_blue,
+            mention_bg: t.mention_pill_bg,
+            code_bg: t.code_bg,
+            code_fg: t.code_fg,
+            code_border: t.code_border,
+            mention_names: HashMap::new(),
+            channel_names: HashMap::new(),
         }
     }
 
@@ -57,6 +78,27 @@ impl SlackTextInput {
         self.placeholder_color = placeholder;
         self.caret_color = caret;
         cx.notify();
+    }
+
+    pub fn set_theme(&mut self, theme: SlackTheme, cx: &mut Context<Self>) {
+        self.text_color = theme.text_primary;
+        self.placeholder_color = theme.text_muted;
+        self.caret_color = theme.link_blue;
+        self.link_blue = theme.link_blue;
+        self.mention_bg = theme.mention_pill_bg;
+        self.code_bg = theme.code_bg;
+        self.code_fg = theme.code_fg;
+        self.code_border = theme.code_border;
+        cx.notify();
+    }
+
+    pub fn set_rich_lookup(
+        &mut self,
+        mention_names: HashMap<String, String>,
+        channel_names: HashMap<String, String>,
+    ) {
+        self.mention_names = mention_names;
+        self.channel_names = channel_names;
     }
 
     pub fn value(&self) -> &str {
@@ -306,13 +348,20 @@ impl Render for SlackTextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_focused = self.focus_handle.is_focused(window);
         let focus = self.focus_handle.clone();
-        let before = self.value[..self.cursor_byte.min(self.value.len())].to_string();
-        let after = self.value[self.cursor_byte.min(self.value.len())..].to_string();
         let is_empty = self.value.is_empty();
         let placeholder = self.placeholder.clone();
         let text_col = self.text_color;
         let ph_col = self.placeholder_color;
         let caret_col = self.caret_color;
+        let rich = self.rich_mrkdwn;
+        let style = RichStyle {
+            text_color: self.text_color,
+            link_blue: self.link_blue,
+            mention_bg: self.mention_bg,
+            code_bg: self.code_bg,
+            code_fg: self.code_fg,
+            code_border: self.code_border,
+        };
 
         div()
             .track_focus(&self.focus_handle)
@@ -321,6 +370,8 @@ impl Render for SlackTextInput {
                 window.focus(&focus);
             })
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .min_h(px(22.0))
             .flex()
             .items_center()
@@ -341,58 +392,355 @@ impl Render for SlackTextInput {
                 )
             })
             .when(!is_empty, |d| {
-                if self.multiline && self.value.contains('\n') {
-                    let cursor = self.cursor_byte.min(self.value.len());
+                let cursor = self.cursor_byte.min(self.value.len());
+                if self.multiline {
                     let mut rows = Vec::new();
                     let mut offset = 0usize;
                     for segment in self.value.split('\n') {
                         let end = offset + segment.len();
                         let has_caret = is_focused && cursor >= offset && cursor <= end;
+                        let mut children: Vec<AnyElement> = Vec::new();
                         if has_caret {
                             let local = cursor - offset;
-                            let b = segment[..local].to_string();
-                            let a = segment[local..].to_string();
-                            rows.push(
+                            push_rendered_slice(
+                                &segment[..local],
+                                rich,
+                                &self.mention_names,
+                                &self.channel_names,
+                                style,
+                                &mut children,
+                            );
+                            children.push(
                                 div()
-                                    .w_full()
-                                    .min_h(px(22.0))
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .child(b)
-                                    .child(div().w(px(1.5)).h(px(18.0)).bg(caret_col))
-                                    .child(a),
+                                    .w(px(1.5))
+                                    .h(px(18.0))
+                                    .bg(caret_col)
+                                    .flex_none()
+                                    .into_any_element(),
+                            );
+                            push_rendered_slice(
+                                &segment[local..],
+                                rich,
+                                &self.mention_names,
+                                &self.channel_names,
+                                style,
+                                &mut children,
                             );
                         } else {
-                            rows.push(
-                                div()
-                                    .w_full()
-                                    .min_h(px(22.0))
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .child(segment.to_string()),
+                            push_rendered_slice(
+                                segment,
+                                rich,
+                                &self.mention_names,
+                                &self.channel_names,
+                                style,
+                                &mut children,
                             );
                         }
+                        rows.push(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .min_h(px(22.0))
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .children(children),
+                        );
                         offset = end + 1;
                     }
-                    d.child(div().w_full().flex().flex_col().children(rows))
+                    d.child(div().w_full().min_w_0().flex().flex_col().children(rows))
                 } else {
+                    let before = self.value[..cursor].to_string();
+                    let after = self.value[cursor..].to_string();
                     d.child(
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
                             .w_full()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
                             .child(before)
                             .when(is_focused, |c| {
-                                c.child(div().w(px(1.5)).h(px(18.0)).bg(caret_col))
+                                c.child(div().w(px(1.5)).h(px(18.0)).bg(caret_col).flex_none())
                             })
                             .child(after),
                     )
                 }
             })
     }
+}
+
+#[derive(Clone, Copy)]
+struct RichStyle {
+    text_color: Hsla,
+    link_blue: Hsla,
+    mention_bg: Hsla,
+    code_bg: Hsla,
+    code_fg: Hsla,
+    code_border: Hsla,
+}
+
+fn push_rendered_slice(
+    text: &str,
+    rich: bool,
+    mention_names: &HashMap<String, String>,
+    channel_names: &HashMap<String, String>,
+    style: RichStyle,
+    out: &mut Vec<AnyElement>,
+) {
+    if text.is_empty() {
+        return;
+    }
+    if !rich {
+        for word in text.split_inclusive(' ') {
+            out.push(div().child(word.to_string()).into_any_element());
+        }
+        return;
+    }
+
+    let empty_custom = HashMap::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let next_angle = find_composer_angle(rest);
+        let next_code = rest.find('`').filter(|&p| rest[p + 1..].contains('`'));
+        let next_bold = find_composer_delim(rest, '*');
+        let next_italic = find_composer_delim(rest, '_');
+        let next_strike = find_composer_delim(rest, '~');
+
+        #[derive(Clone, Copy)]
+        enum Tok {
+            Angle,
+            Code,
+            Bold,
+            Italic,
+            Strike,
+        }
+
+        let mut best: Option<(usize, Tok)> = None;
+        let mut consider = |pos: Option<usize>, tok: Tok| {
+            if let Some(p) = pos
+                && best.is_none_or(|(bp, _)| p < bp)
+            {
+                best = Some((p, tok));
+            }
+        };
+        consider(next_angle, Tok::Angle);
+        consider(next_code, Tok::Code);
+        consider(next_bold, Tok::Bold);
+        consider(next_italic, Tok::Italic);
+        consider(next_strike, Tok::Strike);
+
+        let Some((idx, tok)) = best else {
+            push_wrapped_plain(
+                &expand_shortcodes_in_text(rest, &empty_custom),
+                out,
+            );
+            break;
+        };
+
+        if idx > 0 {
+            push_wrapped_plain(
+                &expand_shortcodes_in_text(&rest[..idx], &empty_custom),
+                out,
+            );
+        }
+
+        match tok {
+            Tok::Angle => {
+                let after = &rest[idx + 1..];
+                if let Some(end) = after.find('>') {
+                    let inner = &after[..end];
+                    let pill_label = if let Some(u) = inner.strip_prefix('@') {
+                        let (uid, fallback) = u.split_once('|').unwrap_or((u, ""));
+                        let name = mention_names
+                            .get(uid)
+                            .map(String::as_str)
+                            .or_else(|| (!fallback.is_empty()).then_some(fallback))
+                            .unwrap_or(uid);
+                        format!("@{name}")
+                    } else if let Some(c) = inner.strip_prefix('#') {
+                        let (cid, fallback) = c.split_once('|').unwrap_or((c, ""));
+                        let name = if !fallback.is_empty() {
+                            fallback
+                        } else {
+                            channel_names
+                                .get(cid)
+                                .map(String::as_str)
+                                .unwrap_or(cid)
+                        };
+                        format!("#{name}")
+                    } else if let Some(b) = inner.strip_prefix('!') {
+                        let (cmd, label) = b.split_once('|').unwrap_or((b, ""));
+                        if !label.is_empty() {
+                            label.to_string()
+                        } else {
+                            format!("@{cmd}")
+                        }
+                    } else {
+                        format!("<{inner}>")
+                    };
+                    out.push(
+                        div()
+                            .mx(px(1.0))
+                            .px(px(5.0))
+                            .rounded(px(4.0))
+                            .bg(style.mention_bg)
+                            .text_color(style.link_blue)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(pill_label)
+                            .into_any_element(),
+                    );
+                    rest = &after[end + 1..];
+                } else {
+                    push_wrapped_plain(&rest[idx..], out);
+                    break;
+                }
+            }
+            Tok::Code => {
+                let after = &rest[idx + 1..];
+                if let Some(end) = after.find('`') {
+                    out.push(
+                        div()
+                            .mx(px(2.0))
+                            .px(px(5.0))
+                            .py(px(0.5))
+                            .rounded(px(3.0))
+                            .bg(style.code_bg)
+                            .border_1()
+                            .border_color(style.code_border)
+                            .text_size(px(13.0))
+                            .text_color(style.code_fg)
+                            .child(after[..end].to_string())
+                            .into_any_element(),
+                    );
+                    rest = &after[end + 1..];
+                } else {
+                    push_wrapped_plain(&rest[idx..], out);
+                    break;
+                }
+            }
+            Tok::Bold => {
+                let after = &rest[idx + 1..];
+                if let Some(end) = find_composer_close(after, '*') {
+                    let expanded = expand_shortcodes_in_text(&after[..end], &empty_custom);
+                    for word in expanded.split_inclusive(' ') {
+                        out.push(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(style.text_color)
+                                .child(word.to_string())
+                                .into_any_element(),
+                        );
+                    }
+                    rest = &after[end + 1..];
+                } else {
+                    push_wrapped_plain(&rest[idx..], out);
+                    break;
+                }
+            }
+            Tok::Italic => {
+                let after = &rest[idx + 1..];
+                if let Some(end) = find_composer_close(after, '_') {
+                    let expanded = expand_shortcodes_in_text(&after[..end], &empty_custom);
+                    for word in expanded.split_inclusive(' ') {
+                        out.push(
+                            div()
+                                .italic()
+                                .text_color(style.text_color)
+                                .child(word.to_string())
+                                .into_any_element(),
+                        );
+                    }
+                    rest = &after[end + 1..];
+                } else {
+                    push_wrapped_plain(&rest[idx..], out);
+                    break;
+                }
+            }
+            Tok::Strike => {
+                let after = &rest[idx + 1..];
+                if let Some(end) = find_composer_close(after, '~') {
+                    let expanded = expand_shortcodes_in_text(&after[..end], &empty_custom);
+                    for word in expanded.split_inclusive(' ') {
+                        out.push(
+                            div()
+                                .line_through()
+                                .text_color(rgba(0x9A9B9EFF))
+                                .child(word.to_string())
+                                .into_any_element(),
+                        );
+                    }
+                    rest = &after[end + 1..];
+                } else {
+                    push_wrapped_plain(&rest[idx..], out);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn push_wrapped_plain(text: &str, out: &mut Vec<AnyElement>) {
+    for word in text.split_inclusive(' ') {
+        out.push(div().child(word.to_string()).into_any_element());
+    }
+}
+
+fn find_composer_angle(s: &str) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(rel) = s[offset..].find('<') {
+        let pos = offset + rel;
+        let after = &s[pos + 1..];
+        if let Some(end) = after.find('>') {
+            let inner = &after[..end];
+            if inner.starts_with('@') || inner.starts_with('#') || inner.starts_with('!') {
+                return Some(pos);
+            }
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+fn find_composer_delim(s: &str, delim: char) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(rel) = s[offset..].find(delim) {
+        let pos = offset + rel;
+        let before_ok = pos == 0
+            || s[..pos].ends_with(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\''));
+        let after = &s[pos + delim.len_utf8()..];
+        let after_ok = after
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && c != delim);
+        if before_ok && after_ok && find_composer_close(after, delim).is_some() {
+            return Some(pos);
+        }
+        offset = pos + delim.len_utf8();
+    }
+    None
+}
+
+fn find_composer_close(after: &str, delim: char) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(rel) = after[offset..].find(delim) {
+        let pos = offset + rel;
+        if pos > 0 {
+            let prev_ok = after[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace());
+            let next_ok = after[pos + delim.len_utf8()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != delim);
+            if prev_ok && next_ok {
+                return Some(pos);
+            }
+        }
+        offset = pos + delim.len_utf8();
+    }
+    None
 }
 
 fn prev_char_boundary(s: &str, idx: usize) -> usize {

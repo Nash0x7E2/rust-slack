@@ -121,11 +121,14 @@ impl SlackApp {
                                 )),
                         )
                     })
-                    // Input field (min_h 40px, 15px Slack body size)
+                    // Input field (min_h 40px, 15px Slack body size, strict overflow containment)
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .overflow_hidden()
                             .px_3()
-                            .py_1()
+                            .py_1p5()
                             .min_h(px(40.0))
                             .flex()
                             .items_center()

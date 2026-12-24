@@ -225,6 +225,7 @@ impl SlackApp {
         trace_wire: bool,
         bench_scroll: bool,
         demo_tour: bool,
+        demo_profile: bool,
         demo_send: Option<(u64, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -564,19 +565,16 @@ impl SlackApp {
             .detach();
         }
 
-        // Optional `--demo-tour` choreography for reproducible side-by-side promo recordings
-        // (types real Markdown + @mention + jumbo emoji, then opens Profile panel, resizes splitter,
-        // and previews the rich DMs tab — zero macOS Accessibility permissions needed).
+        // Optional `--demo-tour` choreography: live rich Markdown + @mention autocomplete + jumbo emoji
         if demo_tour {
             cx.spawn(async move |this, cx| {
-                // Wait for live workspace sync to settle
                 cx.background_executor()
-                    .timer(Duration::from_millis(2400))
+                    .timer(Duration::from_millis(2200))
                     .await;
 
-                // Step 1: Type live Slack Markdown + @mention + emoji in the composer
-                let msg_text = "Live *Slack API* in _native Rust_ — `0 WebViews` <@U0CVAS64S5B> :rocket:";
-                for ch in msg_text.chars() {
+                // Type rich Markdown — wraps cleanly and formats live as delimiters close!
+                let part1 = "Live *Slack API* in _native Rust_ — `0 WebViews` ";
+                for ch in part1.chars() {
                     let s = ch.to_string();
                     if this
                         .update(cx, |app, cx| {
@@ -589,11 +587,48 @@ impl SlackApp {
                         return;
                     }
                     cx.background_executor()
-                        .timer(Duration::from_millis(28))
+                        .timer(Duration::from_millis(32))
+                        .await;
+                }
+                // Trigger real @mention autocomplete popup & accept @Nash -> live blue pill!
+                for ch in "@neev".chars() {
+                    let s = ch.to_string();
+                    if this
+                        .update(cx, |app, cx| {
+                            app.composer_input
+                                .update(cx, |inp, cx| inp.insert_str(&s, cx));
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(55))
                         .await;
                 }
                 cx.background_executor()
-                    .timer(Duration::from_millis(260))
+                    .timer(Duration::from_millis(450))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.accept_composer_autocomplete(cx);
+                });
+                cx.background_executor()
+                    .timer(Duration::from_millis(220))
+                    .await;
+                for ch in ":rocket:".chars() {
+                    let s = ch.to_string();
+                    let _ = this.update(cx, |app, cx| {
+                        app.composer_input
+                            .update(cx, |inp, cx| inp.insert_str(&s, cx));
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(34))
+                        .await;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(480))
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     let msg = app.composer_input.read(cx).value().trim().to_string();
@@ -603,48 +638,49 @@ impl SlackApp {
                     }
                 });
 
-                // Step 2: Send a jumbo emoji follow-up
+                // Follow up with jumbo emoji
                 cx.background_executor()
                     .timer(Duration::from_millis(1200))
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     app.send_channel_message("👋".into(), cx);
                 });
+            })
+            .detach();
+        }
 
-                // Step 3: Wait while Official Slack sends a real reply + triggers macOS notification & red New divider
+        // Optional `--demo-profile` choreography: spacious Profile side panel + resizable splitter + rich DMs tab
+        if demo_profile {
+            cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_millis(6200))
+                    .timer(Duration::from_millis(1600))
                     .await;
-
-                // Step 4: Open clicked @Nash Profile side panel (keeping center feed clean on narrow half-screen)
                 let _ = this.update(cx, |app, cx| {
-                    app.sidebar_width = 210.0;
-                    app.right_pane_width = 300.0;
+                    app.sidebar_width = 230.0;
+                    app.right_pane_width = 360.0;
                     app.open_user_profile("U0CVAS64S5B".into(), cx);
                 });
-
-                // Hold Profile panel cleanly, then smoothly demo resizable splitter
                 cx.background_executor()
-                    .timer(Duration::from_millis(2200))
+                    .timer(Duration::from_millis(2100))
                     .await;
-                for w in (265..=320).step_by(5) {
+                // Smoothly resize the Profile splitter wider & back
+                for w in (320..=400).step_by(5) {
                     let wf = w as f32;
                     let _ = this.update(cx, |app, cx| {
                         app.right_pane_width = wf;
                         cx.notify();
                     });
                     cx.background_executor()
-                        .timer(Duration::from_millis(32))
+                        .timer(Duration::from_millis(30))
                         .await;
                 }
-
-                // Step 5: Showcase the rich DMs preview tab
                 cx.background_executor()
-                    .timer(Duration::from_millis(900))
+                    .timer(Duration::from_millis(700))
                     .await;
+                // Switch to rich DMs tab with previews & unread badge
                 let _ = this.update(cx, |app, cx| {
                     app.right_pane = RightPane::None;
-                    app.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                    app.sidebar_width = 280.0;
                     app.active_nav = NavTab::Dms;
                     cx.notify();
                 });
@@ -939,6 +975,7 @@ impl SlackApp {
                     self.nav_history = vec![first.id.clone()];
                     self.nav_cursor = 0;
                 }
+                self.sync_composer_rich_lookup(cx);
                 self.sync_composer_placeholder(cx);
                 self.restore_draft_for_active_channel(cx);
                 self.seed_activity_from_channels();
@@ -1020,7 +1057,8 @@ impl SlackApp {
                 if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
                     ch.name = new_name;
                     if channel_id == self.active_channel_id {
-                        self.sync_composer_placeholder(cx);
+                        self.sync_composer_rich_lookup(cx);
+                self.sync_composer_placeholder(cx);
                     }
                 }
             }
@@ -1250,6 +1288,7 @@ impl SlackApp {
                         };
                     }
                 }
+                self.sync_composer_rich_lookup(cx);
             }
             BackendUpdate::SearchResultsLoaded {
                 query,
@@ -1407,6 +1446,24 @@ impl SlackApp {
         true
     }
 
+    fn sync_composer_rich_lookup(&self, cx: &mut Context<Self>) {
+        let mention_names: HashMap<String, String> = self
+            .users
+            .iter()
+            .map(|(id, u)| (id.clone(), u.name.clone()))
+            .collect();
+        let channel_names: HashMap<String, String> = self
+            .channels
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect();
+        for inp in [&self.composer_input, &self.thread_input, &self.edit_input] {
+            let m = mention_names.clone();
+            let c = channel_names.clone();
+            inp.update(cx, |i, _| i.set_rich_lookup(m, c));
+        }
+    }
+
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         self.theme = SlackTheme::from_preset(self.theme.preset.next());
         let t = self.theme;
@@ -1424,7 +1481,7 @@ impl SlackApp {
             &self.group_dm_search_input,
         ] {
             inp.update(cx, |i, cx| {
-                i.set_colors(t.text_primary, t.text_muted, t.link_blue, cx);
+                i.set_theme(t, cx);
             });
         }
         self.dm_filter_input.update(cx, |i, cx| {

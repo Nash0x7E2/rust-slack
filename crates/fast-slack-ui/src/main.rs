@@ -35,6 +35,7 @@ struct CliArgs {
     trace_wire: bool,
     bench_scroll: bool,
     demo_tour: bool,
+    demo_profile: bool,
     bounds: Option<(f32, f32, f32, f32)>,
     demo_send: Option<(u64, String)>,
 }
@@ -44,6 +45,7 @@ fn parse_args() -> CliArgs {
     let mut trace_wire = false;
     let mut bench_scroll = false;
     let mut demo_tour = false;
+    let mut demo_profile = false;
     let mut bounds: Option<(f32, f32, f32, f32)> = None;
     let mut demo_send: Option<(u64, String)> = None;
 
@@ -55,6 +57,7 @@ fn parse_args() -> CliArgs {
             "--trace-wire" => trace_wire = true,
             "--bench-scroll" => bench_scroll = true,
             "--demo-tour" => demo_tour = true,
+            "--demo-profile" => demo_profile = true,
             "--left" => bounds = Some((24.0, 56.0, 710.0, 840.0)),
             "--right" => bounds = Some((746.0, 56.0, 710.0, 840.0)),
             "--bounds" => {
@@ -84,6 +87,7 @@ fn parse_args() -> CliArgs {
         trace_wire,
         bench_scroll,
         demo_tour,
+        demo_profile,
         bounds,
         demo_send,
     }
@@ -95,6 +99,7 @@ fn main() {
         trace_wire,
         bench_scroll,
         demo_tour,
+        demo_profile,
         bounds: bounds_override,
         demo_send,
     } = parse_args();
@@ -131,6 +136,7 @@ fn main() {
                         trace_wire,
                         bench_scroll,
                         demo_tour,
+                        demo_profile,
                         demo_send_clone,
                         window,
                         cx,

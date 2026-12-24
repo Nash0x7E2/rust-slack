@@ -440,12 +440,13 @@ impl SlackApp {
         div()
             .h(px(36.0))
             .flex_none()
+            .overflow_hidden()
             .px_5()
             .border_b_1()
             .border_color(t.border_subtle)
             .flex()
             .items_center()
-            .gap_4()
+            .gap_3()
             .child(self.channel_tab_item(
                 "tab-messages",
                 "icons/dms-filled.svg",

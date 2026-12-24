@@ -17,8 +17,8 @@ const USER_AGENT: &str = "fast-slack-rust/0.1.0";
 
 #[derive(Clone)]
 pub struct SlackApiClient {
-    creds: Arc<SlackCredentials>,
-    http: Client,
+    pub(crate) creds: Arc<SlackCredentials>,
+    pub(crate) http: Client,
     events_tx: broadcast::Sender<SlackSocketEvent>,
     shutdown_tx: Arc<watch::Sender<bool>>,
 }
@@ -55,7 +55,7 @@ impl SlackApiClient {
         let _ = self.shutdown_tx.send(true);
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, method: &str, query: &[(&str, String)]) -> Result<T> {
+    pub(crate) async fn get_json<T: DeserializeOwned>(&self, method: &str, query: &[(&str, String)]) -> Result<T> {
         let url = format!("{}/{method}", self.creds.base_url.trim_end_matches('/'));
         if self.creds.trace_wire {
             info!(
@@ -77,7 +77,7 @@ impl SlackApiClient {
         self.decode_response(method, resp).await
     }
 
-    async fn post_json<T: DeserializeOwned>(
+    pub(crate) async fn post_json<T: DeserializeOwned>(
         &self,
         method: &str,
         bearer: &str,
@@ -106,7 +106,7 @@ impl SlackApiClient {
         self.decode_response(method, resp).await
     }
 
-    async fn decode_response<T: DeserializeOwned>(
+    pub(crate) async fn decode_response<T: DeserializeOwned>(
         &self,
         method: &str,
         resp: reqwest::Response,

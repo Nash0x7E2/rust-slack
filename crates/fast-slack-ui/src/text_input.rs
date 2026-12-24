@@ -9,6 +9,10 @@ pub enum TextInputEvent {
     Changed,
     Submitted(String),
     Escape,
+    Up,
+    Down,
+    Tab,
+    PasteImage,
 }
 
 /// Lightweight, 100% pure-native GPUI text input with theme-aware colors,
@@ -19,6 +23,7 @@ pub struct SlackTextInput {
     cursor_byte: usize,
     placeholder: SharedString,
     multiline: bool,
+    autocomplete_open: bool,
     text_color: Hsla,
     placeholder_color: Hsla,
     caret_color: Hsla,
@@ -36,10 +41,15 @@ impl SlackTextInput {
             cursor_byte: 0,
             placeholder: placeholder.into(),
             multiline,
+            autocomplete_open: false,
             text_color: rgb(0xD1D2D3).into(),
             placeholder_color: rgb(0x9A9B9E).into(),
             caret_color: rgb(0x1D9BD1).into(),
         }
+    }
+
+    pub fn set_autocomplete_open(&mut self, open: bool) {
+        self.autocomplete_open = open;
     }
 
     pub fn set_colors(&mut self, text: Hsla, placeholder: Hsla, caret: Hsla, cx: &mut Context<Self>) {
@@ -100,10 +110,14 @@ impl SlackTextInput {
         if mods.platform {
             match key {
                 "v" => {
-                    if let Some(item) = cx.read_from_clipboard()
-                        && let Some(text) = item.text()
-                    {
+                    let pasted_text = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .filter(|t| !t.is_empty());
+                    if let Some(text) = pasted_text {
                         self.insert_str(&text, cx);
+                    } else {
+                        cx.emit(TextInputEvent::PasteImage);
                     }
                     cx.stop_propagation();
                     return;
@@ -138,8 +152,22 @@ impl SlackTextInput {
                 cx.emit(TextInputEvent::Escape);
                 cx.stop_propagation();
             }
+            "up" if self.autocomplete_open => {
+                cx.emit(TextInputEvent::Up);
+                cx.stop_propagation();
+            }
+            "down" if self.autocomplete_open => {
+                cx.emit(TextInputEvent::Down);
+                cx.stop_propagation();
+            }
+            "tab" if self.autocomplete_open => {
+                cx.emit(TextInputEvent::Tab);
+                cx.stop_propagation();
+            }
             "enter" => {
-                if self.multiline && mods.shift {
+                if self.autocomplete_open && !mods.shift {
+                    cx.emit(TextInputEvent::Tab);
+                } else if self.multiline && mods.shift {
                     self.insert_str("\n", cx);
                 } else {
                     let submitted = self.value.trim().to_string();

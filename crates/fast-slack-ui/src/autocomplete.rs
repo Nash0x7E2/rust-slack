@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::assets::has_dynamic_asset;
 use crate::components::{mono_icon, user_avatar};
 use crate::theme::SlackTheme;

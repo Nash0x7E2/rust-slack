@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Active tab inside the Channel Details modal.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelDetailsTab {
     About,
@@ -18,7 +17,6 @@ pub enum ChannelDetailsTab {
 }
 
 /// Read-only state passed into [`render_channel_details_modal`].
-#[allow(dead_code)]
 pub struct ChannelDetailsState<'a> {
     pub channel: &'a SlackChannel,
     pub purpose: &'a str,
@@ -32,17 +30,12 @@ pub struct ChannelDetailsState<'a> {
     pub loading_pins: bool,
 }
 
-#[allow(dead_code)]
 pub type TabCallback = Rc<dyn Fn(ChannelDetailsTab, &mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type UnitCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type StringCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type PairCallback = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 
 /// Interactive callbacks wired by Wave 2 (`SlackApp`) into [`render_channel_details_modal`].
-#[allow(dead_code)]
 pub struct ChannelDetailsCallbacks {
     pub on_select_tab: TabCallback,
     pub on_start_edit_topic: UnitCallback,
@@ -59,7 +52,6 @@ pub struct ChannelDetailsCallbacks {
 }
 
 /// Compute workspace users who are not yet members of the channel (sorted by display name).
-#[allow(dead_code)]
 pub fn invitable_users<'a>(
     members: &[ChannelMember],
     all_users: &'a [UserProfile],
@@ -74,7 +66,6 @@ pub fn invitable_users<'a>(
 }
 
 /// Render the Slack Channel Details modal with **About**, **Members**, and **Pins** tabs.
-#[allow(dead_code)]
 pub fn render_channel_details_modal(
     theme: SlackTheme,
     state: ChannelDetailsState<'_>,

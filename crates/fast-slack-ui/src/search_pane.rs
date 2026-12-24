@@ -17,7 +17,6 @@ const FILTER_TIPS: &[(&str, &str)] = &[
 ];
 
 /// Read-only view model passed into [`render_search_pane`].
-#[allow(dead_code)]
 pub struct SearchPaneState<'a> {
     pub query: &'a str,
     pub hits: &'a [SearchHit],
@@ -28,17 +27,12 @@ pub struct SearchPaneState<'a> {
     pub search_input: Option<Entity<SlackTextInput>>,
 }
 
-#[allow(dead_code)]
 pub type SearchHitCallback = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type SearchCloseCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type SearchFilterCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-#[allow(dead_code)]
 pub type SearchPageCallback = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 
 /// Click handlers wired by Wave 2 (`SlackApp`) into [`render_search_pane`].
-#[allow(dead_code)]
 pub struct SearchPaneCallbacks {
     /// Invoked with `(channel_id, message_id)` when a result card is clicked.
     pub on_select_hit: SearchHitCallback,
@@ -52,7 +46,6 @@ pub struct SearchPaneCallbacks {
 
 /// Extract searchable keyword terms from a Slack query, ignoring filter modifiers
 /// such as `in:#general`, `from:@nash`, `has:link`, or `before:2026-01-01`.
-#[allow(dead_code)]
 pub fn extract_search_terms(query: &str) -> Vec<String> {
     query
         .split_whitespace()
@@ -64,7 +57,6 @@ pub fn extract_search_terms(query: &str) -> Vec<String> {
 }
 
 /// Trim a message body into a concise snippet centered around the first query match.
-#[allow(dead_code)]
 pub fn build_search_snippet(text: &str, query: &str, max_chars: usize) -> String {
     let normalized = text
         .lines()
@@ -149,7 +141,6 @@ fn highlight_ranges(snippet: &str, terms: &[String]) -> Vec<Range<usize>> {
 }
 
 /// Render the GPUI server-side Slack search results pane.
-#[allow(dead_code)]
 pub fn render_search_pane(
     theme: SlackTheme,
     state: SearchPaneState<'_>,

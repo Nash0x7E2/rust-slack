@@ -1,4 +1,4 @@
-use crate::assets::{avatar_asset_for_user, has_dynamic_asset};
+use crate::assets::has_dynamic_asset;
 use gpui::{
     Div, ElementId, FontWeight, Hsla, ObjectFit, SharedString, Stateful, Svg, div, img,
     prelude::*, px, rgb, svg,
@@ -30,8 +30,8 @@ pub fn avatar_badge(
         .child(initials.into())
 }
 
-/// User avatar that renders a native GPU-accelerated photo when bundled OR downloaded
-/// from Slack's `profile.image_72`, falling back cleanly to [`avatar_badge`] initials otherwise.
+/// User avatar that renders a native GPU-accelerated photo when downloaded from Slack's
+/// `profile.image_72`, falling back cleanly to [`avatar_badge`] initials otherwise.
 /// Keeps outer container unclipped so presence dots can overlay the corner.
 pub fn user_avatar(
     user_id: &str,
@@ -42,9 +42,8 @@ pub fn user_avatar(
     font_px: f32,
 ) -> Div {
     let remote_key = format!("remote/avatar/{user_id}");
-    let asset_path: Option<SharedString> = avatar_asset_for_user(user_id)
-        .map(SharedString::from)
-        .or_else(|| has_dynamic_asset(&remote_key).then(|| SharedString::from(remote_key)));
+    let asset_path: Option<SharedString> =
+        has_dynamic_asset(&remote_key).then(|| SharedString::from(remote_key));
 
     if let Some(path) = asset_path {
         div()

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::components::mono_icon;
 use crate::theme::SlackTheme;
 use fast_slack_core::{MessageReaction, UserProfile};
@@ -138,89 +136,49 @@ pub fn render_message_context_menu(
         .shadow_lg()
         .flex()
         .flex_col()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(menu_row(
-            "ctx-add-reaction",
-            "icons/smile.svg",
-            "Add reaction",
-            None,
-            false,
+        .on_click(|_, _, cx| cx.stop_propagation());
+
+    for action in context_menu_actions_for(state) {
+        if matches!(
+            action,
+            MessageContextAction::CopyText | MessageContextAction::Edit
+        ) {
+            menu = menu.child(menu_divider(theme));
+        }
+        let (id, icon, label, shortcut, danger) = match action {
+            MessageContextAction::AddReaction => {
+                ("ctx-add-reaction", "icons/smile.svg", "Add reaction", None, false)
+            }
+            MessageContextAction::ReplyInThread => {
+                ("ctx-reply-thread", "icons/reply.svg", "Reply in thread", None, false)
+            }
+            MessageContextAction::CopyText => {
+                ("ctx-copy-text", "icons/canvas.svg", "Copy text", Some("⌘C"), false)
+            }
+            MessageContextAction::CopyPermalink => {
+                ("ctx-copy-link", "icons/link.svg", "Copy link", None, false)
+            }
+            MessageContextAction::PinToggle => {
+                ("ctx-pin-toggle", "icons/bookmark.svg", pin_label, None, false)
+            }
+            MessageContextAction::Edit => {
+                ("ctx-edit-message", "icons/edit.svg", "Edit message", None, false)
+            }
+            MessageContextAction::Delete => {
+                ("ctx-delete-message", "icons/trash.svg", "Delete message", None, true)
+            }
+        };
+        menu = menu.child(menu_row(
+            id,
+            icon,
+            label,
+            shortcut,
+            danger,
             theme,
-            MessageContextAction::AddReaction,
-            Rc::clone(&on_action),
-            Rc::clone(&on_close),
-        ))
-        .child(menu_row(
-            "ctx-reply-thread",
-            "icons/reply.svg",
-            "Reply in thread",
-            None,
-            false,
-            theme,
-            MessageContextAction::ReplyInThread,
-            Rc::clone(&on_action),
-            Rc::clone(&on_close),
-        ))
-        .child(menu_divider(theme))
-        .child(menu_row(
-            "ctx-copy-text",
-            "icons/canvas.svg",
-            "Copy text",
-            Some("⌘C"),
-            false,
-            theme,
-            MessageContextAction::CopyText,
-            Rc::clone(&on_action),
-            Rc::clone(&on_close),
-        ))
-        .child(menu_row(
-            "ctx-copy-link",
-            "icons/link.svg",
-            "Copy link",
-            None,
-            false,
-            theme,
-            MessageContextAction::CopyPermalink,
-            Rc::clone(&on_action),
-            Rc::clone(&on_close),
-        ))
-        .child(menu_row(
-            "ctx-pin-toggle",
-            "icons/bookmark.svg",
-            pin_label,
-            None,
-            false,
-            theme,
-            MessageContextAction::PinToggle,
+            action,
             Rc::clone(&on_action),
             Rc::clone(&on_close),
         ));
-
-    if state.is_own {
-        menu = menu
-            .child(menu_divider(theme))
-            .child(menu_row(
-                "ctx-edit-message",
-                "icons/edit.svg",
-                "Edit message",
-                None,
-                false,
-                theme,
-                MessageContextAction::Edit,
-                Rc::clone(&on_action),
-                Rc::clone(&on_close),
-            ))
-            .child(menu_row(
-                "ctx-delete-message",
-                "icons/trash.svg",
-                "Delete message",
-                None,
-                true,
-                theme,
-                MessageContextAction::Delete,
-                Rc::clone(&on_action),
-                Rc::clone(&on_close),
-            ));
     }
 
     div()

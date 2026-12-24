@@ -1,4 +1,5 @@
 use crate::app::{EmojiPickerTarget, SlackApp};
+use crate::autocomplete::render_autocomplete_popup;
 use crate::components::{icon_btn, mono_icon, v_divider};
 use gpui::{Context, Focusable, FontWeight, Window, div, prelude::*, px, rgb, rgba};
 
@@ -19,11 +20,25 @@ impl SlackApp {
             t.text_muted
         };
 
+        let ac_popup = self.active_composer_autocomplete(cx);
+
         div()
             .flex()
             .flex_col()
-            .when_some(self.render_colon_emoji_autocomplete(cx), |d, popup| {
-                d.child(popup)
+            .when_some(ac_popup, |d, popup| {
+                let weak = cx.weak_entity();
+                d.child(render_autocomplete_popup(
+                    &popup,
+                    self.composer_ac.selected_index,
+                    t,
+                    move |replace_from, replacement, window, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.apply_composer_autocomplete(replace_from, replacement, cx);
+                            let fh = this.composer_input.read(cx).focus_handle(cx);
+                            window.focus(&fh);
+                        });
+                    },
+                ))
             })
             .child(
                 div()
@@ -95,7 +110,10 @@ impl SlackApp {
                                             t.text_secondary,
                                             t.surface_hover,
                                         )
-                                        .bg(rgba(0xFFFFFF12)),
+                                        .bg(rgba(0xFFFFFF12))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.trigger_file_upload_picker(None, cx);
+                                        })),
                                     )
                                     .child(
                                         div()
@@ -150,7 +168,6 @@ impl SlackApp {
                             // Slack Split Send Button: transparent when empty, #007A5A green when active
                             .child(
                                 div()
-                                    .id("composer-send-btn")
                                     .h(px(28.0))
                                     .rounded(px(4.0))
                                     .bg(if composer_non_empty {
@@ -158,27 +175,34 @@ impl SlackApp {
                                     } else {
                                         rgba(0x00000000).into()
                                     })
-                                    .when(composer_non_empty, |d| {
-                                        d.hover(|s| s.bg(t.send_green_hover))
-                                    })
                                     .flex()
                                     .items_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let txt =
-                                            this.composer_input.read(cx).value().trim().to_string();
-                                        if !txt.is_empty() {
-                                            this.composer_input.update(cx, |i, cx| i.clear(cx));
-                                            this.send_channel_message(txt, cx);
-                                        }
-                                    }))
+                                    .overflow_hidden()
                                     .child(
                                         div()
+                                            .id("composer-send-btn")
                                             .w(px(32.0))
                                             .h_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
+                                            .cursor_pointer()
+                                            .when(composer_non_empty, |d| {
+                                                d.hover(|s| s.bg(t.send_green_hover))
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let txt = this
+                                                    .composer_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_string();
+                                                if !txt.is_empty() {
+                                                    this.composer_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.send_channel_message(txt, cx);
+                                                }
+                                            }))
                                             .child(mono_icon("icons/send.svg", 15.0, send_fg)),
                                     )
                                     .child(v_divider(if composer_non_empty {
@@ -188,11 +212,38 @@ impl SlackApp {
                                     }))
                                     .child(
                                         div()
+                                            .id("composer-schedule-chevron")
                                             .w(px(22.0))
                                             .h_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                if composer_non_empty {
+                                                    s.bg(t.send_green_hover)
+                                                } else {
+                                                    s.bg(t.surface_hover)
+                                                }
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if this
+                                                    .composer_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .is_empty()
+                                                {
+                                                    this.set_notice(
+                                                        "Type a message before scheduling",
+                                                        cx,
+                                                    );
+                                                } else {
+                                                    this.schedule_popover_open =
+                                                        !this.schedule_popover_open;
+                                                    cx.notify();
+                                                }
+                                            }))
                                             .child(mono_icon(
                                                 "icons/chevron-down.svg",
                                                 12.0,

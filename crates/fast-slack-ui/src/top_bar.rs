@@ -1,17 +1,32 @@
 use crate::app::SlackApp;
 use crate::components::{icon_btn, mono_icon};
-use gpui::{Context, div, prelude::*, px, rgb, rgba};
+use fast_slack_core::{BackendCommand, ConnectionStatus};
+use gpui::{Context, FontWeight, div, prelude::*, px, rgb, rgba};
 
 impl SlackApp {
     pub fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let ws = self.active_workspace();
-        let connected = self.connection_id.is_some();
         let avg_ms = self.avg_frame_ms();
         let fps = (1000.0 / avg_ms.max(1.0)).min(120.0);
 
         let can_back = self.nav_cursor > 0;
         let can_fwd = self.nav_cursor + 1 < self.nav_history.len();
+
+        let (status_dot, status_label, status_clickable) = match self.connection_status {
+            ConnectionStatus::Connected => (t.presence_green, "Connected".to_string(), false),
+            ConnectionStatus::Reconnecting => {
+                (t.presence_away, "Reconnecting…".to_string(), false)
+            }
+            ConnectionStatus::Offline { queued: 0 } => {
+                (t.mention_red, "Offline".to_string(), true)
+            }
+            ConnectionStatus::Offline { queued } => (
+                t.mention_red,
+                format!("Offline · {queued} queued"),
+                true,
+            ),
+        };
 
         div()
             .h(px(40.0))
@@ -23,7 +38,7 @@ impl SlackApp {
             .justify_between()
             .pl(px(74.0)) // macOS traffic lights clearance
             .pr_3()
-            // Left: Sidebar toggle right after traffic lights + history cluster beside search bar
+            // Left: Sidebar toggle + history cluster beside search bar
             .child(
                 div()
                     .w(px(254.0))
@@ -99,7 +114,7 @@ impl SlackApp {
                             ),
                     ),
             )
-            // Center: Slack Desktop 4.53 Search bar (magnifier on LEFT, matching slack_live.png!)
+            // Center: Slack Desktop Search bar (opens Server Search pane; ⌘K pill opens Quick Switcher)
             .child(
                 div()
                     .id("global-search-bar")
@@ -114,21 +129,50 @@ impl SlackApp {
                     .border_color(rgba(0xFFFFFF14))
                     .flex()
                     .items_center()
+                    .justify_between()
                     .gap_2()
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xFFFFFF3B)))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_quick_switcher(window, cx);
+                        this.open_search_pane(window, cx);
                     }))
-                    .child(mono_icon("icons/search.svg", 14.0, rgba(0xFFFFFFCC)))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .text_color(rgba(0xFFFFFFE0))
-                            .child(format!("Search {}", ws.name)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(mono_icon("icons/search.svg", 14.0, rgba(0xFFFFFFCC)))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .text_color(rgba(0xFFFFFFE0))
+                                    .truncate()
+                                    .child(if self.search_query.is_empty() {
+                                        format!("Search {}", ws.name)
+                                    } else {
+                                        format!("Search: {}", self.search_query)
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("top-quick-jump-chip")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(4.0))
+                            .bg(rgba(0x00000033))
+                            .hover(|s| s.bg(rgba(0x00000055)))
+                            .text_size(px(11.0))
+                            .text_color(rgba(0xFFFFFFCC))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_quick_switcher(window, cx);
+                            }))
+                            .child("⌘K"),
                     ),
             )
-            // Right: Subtle WSS status dot + Help `?` icon (exact Slack top-right placement)
+            // Right: ConnectionStatus pill + optional Perf HUD + Help `?` icon
             .child(
                 div()
                     .w(px(254.0))
@@ -151,22 +195,31 @@ impl SlackApp {
                     })
                     .child(
                         div()
-                            .id("wss-dot")
-                            .size(px(26.0))
-                            .rounded_md()
+                            .id("connection-status-pill")
+                            .h(px(24.0))
+                            .px_2()
+                            .rounded(px(12.0))
+                            .bg(rgba(0x00000038))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF1C))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(t.rail_hover_bg))
+                            .gap_1p5()
+                            .when(status_clickable, |d| {
+                                d.cursor_pointer()
+                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.backend.send(BackendCommand::RetryOutbox);
+                                        this.set_notice("Retrying queued messages…", cx);
+                                    }))
+                            })
+                            .child(div().size(px(7.0)).rounded_full().bg(status_dot))
                             .child(
                                 div()
-                                    .size(px(8.0))
-                                    .rounded_full()
-                                    .bg(if connected {
-                                        t.presence_green
-                                    } else {
-                                        t.presence_away
-                                    }),
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.rail_text)
+                                    .child(status_label),
                             ),
                     )
                     .child(

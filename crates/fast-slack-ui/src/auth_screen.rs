@@ -8,11 +8,9 @@ use gpui::{
 use std::fmt;
 
 /// Embedded Slack App Manifest YAML for 1-click setup in Quick Token mode.
-#[allow(dead_code)]
 pub const SLACK_APP_MANIFEST_YAML: &str = include_str!("../../../docs/slack-app-manifest.yaml");
 
 /// Active tab inside the onboarding / Add Workspace screen.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AuthTab {
     /// Frictionless default: copy manifest YAML & paste tokens directly into macOS Keychain.
@@ -23,7 +21,6 @@ pub enum AuthTab {
 }
 
 /// Live progress / status banner shown above the active form.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AuthStatus {
     #[default]
@@ -35,14 +32,12 @@ pub enum AuthStatus {
 }
 
 impl AuthStatus {
-    #[allow(dead_code)]
     pub fn is_busy(&self) -> bool {
         matches!(self, Self::Verifying | Self::WaitingForBrowser)
     }
 }
 
 /// Extracted values from the Quick Token Setup tab (redacted in `Debug`).
-#[allow(dead_code)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct QuickTokenSubmission {
     pub app_token: String,
@@ -52,7 +47,6 @@ pub struct QuickTokenSubmission {
 
 impl QuickTokenSubmission {
     /// Validate token prefixes client-side before sending a network verification request.
-    #[allow(dead_code)]
     pub fn validate(&self) -> Result<(), String> {
         if !self.app_token.starts_with("xapp-") {
             return Err("App-Level Token must start with `xapp-`.".into());
@@ -87,7 +81,6 @@ impl fmt::Debug for QuickTokenSubmission {
 }
 
 /// Extracted values from the Sign in with Slack (OAuth) tab (redacted in `Debug`).
-#[allow(dead_code)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct OAuthSubmission {
     pub client_id: String,
@@ -97,7 +90,6 @@ pub struct OAuthSubmission {
 
 impl OAuthSubmission {
     /// Validate required OAuth inputs before starting the loopback listener.
-    #[allow(dead_code)]
     pub fn validate(&self) -> Result<(), String> {
         if self.client_id.is_empty() {
             return Err("Enter your Slack App Client ID.".into());
@@ -123,7 +115,6 @@ impl fmt::Debug for OAuthSubmission {
 }
 
 /// UI state owned by `SlackApp` (Wave 2) for first-run onboarding or `+ Add Workspace`.
-#[allow(dead_code)]
 pub struct AuthScreenState {
     pub active_tab: AuthTab,
     pub status: AuthStatus,
@@ -140,7 +131,6 @@ pub struct AuthScreenState {
 }
 
 impl AuthScreenState {
-    #[allow(dead_code)]
     pub fn new<V>(can_dismiss: bool, cx: &mut Context<V>) -> Self {
         Self {
             active_tab: AuthTab::QuickToken,
@@ -163,7 +153,6 @@ impl AuthScreenState {
     }
 
     /// Synchronize every input's text/placeholder/caret colors with the active [`SlackTheme`].
-    #[allow(dead_code)]
     pub fn sync_theme(&self, theme: SlackTheme, cx: &mut App) {
         for input in [
             &self.app_token_input,
@@ -180,7 +169,6 @@ impl AuthScreenState {
     }
 
     /// Read trimmed values from the Quick Token Setup tab.
-    #[allow(dead_code)]
     pub fn quick_token_values(&self, cx: &App) -> QuickTokenSubmission {
         let app_token = self.app_token_input.read(cx).value().trim().to_string();
         let user_token = non_empty_trimmed(self.user_token_input.read(cx).value());
@@ -193,7 +181,6 @@ impl AuthScreenState {
     }
 
     /// Read trimmed values from the OAuth tab.
-    #[allow(dead_code)]
     pub fn oauth_values(&self, cx: &App) -> OAuthSubmission {
         OAuthSubmission {
             client_id: self.oauth_client_id_input.read(cx).value().trim().to_string(),
@@ -213,7 +200,6 @@ impl AuthScreenState {
     }
 
     /// Clear all entered secrets from memory after saving or cancelling.
-    #[allow(dead_code)]
     pub fn clear_inputs(&mut self, cx: &mut App) {
         for input in [
             &self.app_token_input,
@@ -231,7 +217,6 @@ impl AuthScreenState {
 }
 
 /// Copy the embedded `docs/slack-app-manifest.yaml` directly into the system clipboard.
-#[allow(dead_code)]
 pub fn copy_manifest_to_clipboard(cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(
         SLACK_APP_MANIFEST_YAML.to_string(),
@@ -239,11 +224,9 @@ pub fn copy_manifest_to_clipboard(cx: &mut App) {
 }
 
 /// Callback type accepted by [`render_auth_screen`] (directly compatible with `cx.listener(...)`).
-#[allow(dead_code)]
 pub type AuthClickCallback = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// Decoupled event callbacks so Wave 2 can mount `render_auth_screen` inside `SlackApp` cleanly.
-#[allow(dead_code)]
 pub struct AuthScreenCallbacks {
     pub on_select_quick_tab: AuthClickCallback,
     pub on_select_oauth_tab: AuthClickCallback,
@@ -254,7 +237,6 @@ pub struct AuthScreenCallbacks {
 }
 
 /// Render the Slack-polished onboarding & Add Workspace modal overlay.
-#[allow(dead_code)]
 pub fn render_auth_screen(
     state: &AuthScreenState,
     theme: SlackTheme,
@@ -766,13 +748,11 @@ fn render_labeled_input(
         )
 }
 
-#[allow(dead_code)]
 fn non_empty_trimmed(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-#[allow(dead_code)]
 fn redact_token(tok: &str) -> String {
     let prefix: String = tok.chars().take(5).collect();
     if prefix.is_empty() {

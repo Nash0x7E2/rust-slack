@@ -10,17 +10,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Maximum inline image card dimensions inside the message feed.
-#[allow(dead_code)]
 pub const INLINE_IMAGE_MAX_W: f32 = 380.0;
-#[allow(dead_code)]
 pub const INLINE_IMAGE_MAX_H: f32 = 260.0;
 
 /// Maximum PNG size accepted from the system clipboard (25 MiB safety guard).
-#[allow(dead_code)]
 const MAX_CLIPBOARD_PNG_BYTES: usize = 25 * 1024 * 1024;
 
 /// State representing an image currently opened in the fullscreen Media Lightbox.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LightboxMedia {
     pub title: String,
@@ -33,7 +29,6 @@ pub struct LightboxMedia {
 impl LightboxMedia {
     /// Construct [`LightboxMedia`] from a [`MessageAttachment`], using its `thumb_asset_key`
     /// or falling back to the standard `remote/file/{id}` dynamic asset key.
-    #[allow(dead_code)]
     pub fn from_attachment(attachment: &MessageAttachment) -> Self {
         let asset_key = attachment
             .thumb_asset_key
@@ -52,7 +47,6 @@ impl LightboxMedia {
 /// Compute aspect-ratio-preserving display dimensions fitted inside `max_w × max_h`.
 /// Never upscales smaller images; falls back to a clean 16:10 placeholder when dimensions
 /// are unknown.
-#[allow(dead_code)]
 pub fn compute_fit_dimensions(
     width: Option<u32>,
     height: Option<u32>,
@@ -71,7 +65,6 @@ pub fn compute_fit_dimensions(
 }
 
 /// Format a byte count into a compact human-readable file size (`42 KB`, `1.8 MB`).
-#[allow(dead_code)]
 pub fn format_file_size(bytes: u64) -> String {
     if bytes == 0 {
         return "0 B".into();
@@ -89,7 +82,6 @@ pub fn format_file_size(bytes: u64) -> String {
 /// Render an aspect-constrained inline image preview card (max 380×260px) using Metal `gpui::img`,
 /// with a rounded border, metadata caption, external link action, and a clean loading placeholder
 /// while the private thumbnail is still downloading.
-#[allow(dead_code)]
 pub fn render_inline_image_card(
     attachment: &MessageAttachment,
     has_asset: bool,
@@ -257,7 +249,6 @@ pub fn render_inline_image_card(
 
 /// Render a fullscreen dark modal overlay displaying a large crisp image preview, filename,
 /// dimensions, "Save As…", "Open in Browser", and Esc / backdrop / `×` close controls.
-#[allow(dead_code)]
 pub fn render_media_lightbox(
     media: &LightboxMedia,
     theme: SlackTheme,
@@ -460,7 +451,6 @@ pub fn render_media_lightbox(
 ///
 /// Invoke this helper on a background thread (e.g. `cx.background_executor().spawn(...)` or
 /// `std::thread::spawn`) so the GPUI 120Hz render thread is never blocked.
-#[allow(dead_code)]
 pub fn pick_file_dialog() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -491,7 +481,6 @@ pub fn pick_file_dialog() -> Option<PathBuf> {
 /// Open a native macOS "Save As…" dialog via `osascript` and write `bytes` to the chosen path.
 ///
 /// Invoke on a background thread so the GPUI thread is never blocked.
-#[allow(dead_code)]
 pub fn save_file_dialog(suggested_name: &str, bytes: &[u8]) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -529,7 +518,6 @@ pub fn save_file_dialog(suggested_name: &str, bytes: &[u8]) -> Option<PathBuf> {
 ///
 /// Returns `Some((filename, png_bytes))` when an image is present on the clipboard, or `None`
 /// when the clipboard holds only text or is empty.
-#[allow(dead_code)]
 pub fn read_clipboard_png() -> Option<(String, Vec<u8>)> {
     #[cfg(target_os = "macos")]
     {
@@ -597,13 +585,11 @@ function run(argv) {
 }
 
 /// Validate that a byte slice has the 8-byte PNG signature and fits within `max_bytes`.
-#[allow(dead_code)]
 pub fn is_valid_png_payload(bytes: &[u8], max_bytes: usize) -> bool {
     const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     bytes.len() >= PNG_MAGIC.len() && bytes.len() <= max_bytes && bytes.starts_with(PNG_MAGIC)
 }
 
-#[allow(dead_code)]
 fn sanitize_filename(name: &str) -> String {
     let cleaned: String = name
         .chars()

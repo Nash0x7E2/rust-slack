@@ -10,7 +10,6 @@ use std::rc::Rc;
 
 /// Detect whether an incoming [`SlackMessage`] should appear in the current user's
 /// **Activity** feed (direct `<@UID>`, `<!here>`, `<!channel>`, `<!everyone>`, or a DM from another user).
-#[allow(dead_code)]
 pub fn detect_activity_item(
     msg: &SlackMessage,
     current_user_id: &str,
@@ -64,41 +63,7 @@ pub fn detect_activity_item(
     })
 }
 
-/// Build an [`ActivityItem`] when another user reacts to one of the current user's messages.
-#[allow(dead_code)]
-pub fn detect_reaction_activity_item(
-    msg: &SlackMessage,
-    channel_name: &str,
-    reactor_id: &str,
-    reactor_name: &str,
-    reaction: &str,
-    current_user_id: &str,
-) -> Option<ActivityItem> {
-    if current_user_id.is_empty()
-        || msg.user_id != current_user_id
-        || reactor_id == current_user_id
-    {
-        return None;
-    }
-    Some(ActivityItem {
-        id: format!("{}:{}:react:{reactor_id}:{reaction}", msg.channel_id, msg.id),
-        kind: ActivityKind::Reaction,
-        channel_id: msg.channel_id.clone(),
-        channel_name: channel_name.to_string(),
-        message_id: msg.id.clone(),
-        parent_id: msg.parent_id.clone(),
-        actor_id: reactor_id.to_string(),
-        actor_name: reactor_name.to_string(),
-        preview_text: truncate_preview(&msg.text, 140),
-        reaction: Some(reaction.to_string()),
-        timestamp_iso: msg.timestamp_iso.clone(),
-        display_time: msg.display_time.clone(),
-        unread: true,
-    })
-}
-
 /// Summary of a channel thread for the global **Threads** stage view.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct GlobalThreadSummary {
     pub channel_id: String,
@@ -118,7 +83,6 @@ pub struct GlobalThreadSummary {
 }
 
 /// Gather all messages with `reply_count > 0` across every channel, sorted newest-first.
-#[allow(dead_code)]
 pub fn collect_global_threads(channels: &[SlackChannel]) -> Vec<GlobalThreadSummary> {
     let mut threads = Vec::new();
     for ch in channels {
@@ -157,7 +121,6 @@ pub fn collect_global_threads(channels: &[SlackChannel]) -> Vec<GlobalThreadSumm
 }
 
 /// One quick-schedule option rendered inside [`render_schedule_send_popover`].
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulePreset {
     pub id: &'static str,
@@ -167,7 +130,6 @@ pub struct SchedulePreset {
 }
 
 /// Compute the 4 standard Slack Schedule Send presets relative to `now`.
-#[allow(dead_code)]
 pub fn compute_schedule_presets(now: DateTime<Local>) -> Vec<SchedulePreset> {
     let in_30m = now + Duration::minutes(30);
     let in_1h = now + Duration::hours(1);
@@ -264,7 +226,6 @@ fn truncate_preview(text: &str, max_chars: usize) -> String {
 
 /// Render the **Activity** stage view (mentions, reactions, and DMs feed).
 /// Clicking an item invokes `on_select_item(channel_id, message_id, parent_id, window, cx)`.
-#[allow(dead_code)]
 pub fn render_activity_view(
     theme: SlackTheme,
     items: &[ActivityItem],
@@ -468,7 +429,6 @@ pub fn render_activity_view(
 
 /// Render the global **Threads** stage view showing every message with `reply_count > 0`
 /// across all loaded channels. Clicking a thread invokes `on_open_thread(channel_id, parent_id)`.
-#[allow(dead_code)]
 pub fn render_threads_view(
     theme: SlackTheme,
     channels: &[SlackChannel],
@@ -681,7 +641,6 @@ pub fn render_threads_view(
 
 /// Render the **Drafts & Scheduled** stage view showing persisted channel drafts
 /// and upcoming Slack scheduled messages with a **Cancel** button.
-#[allow(dead_code)]
 pub fn render_drafts_and_scheduled_view(
     theme: SlackTheme,
     drafts: &[DraftEntry],
@@ -930,7 +889,6 @@ pub fn render_drafts_and_scheduled_view(
 
 /// Render the Schedule Send presets popover triggered from the composer split-send chevron (`▾`).
 /// Clicking any preset invokes `on_schedule(post_at_unix_seconds, window, cx)`.
-#[allow(dead_code)]
 pub fn render_schedule_send_popover(
     theme: SlackTheme,
     on_schedule: impl Fn(i64, &mut Window, &mut App) + 'static,

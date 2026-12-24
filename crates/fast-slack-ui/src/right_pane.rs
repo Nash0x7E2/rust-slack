@@ -1,15 +1,31 @@
 use crate::app::{EmojiPickerTarget, RightPane, SlackApp};
+use crate::autocomplete::render_autocomplete_popup;
 use crate::components::{icon_btn, mono_icon};
+use crate::search_pane::{SearchPaneCallbacks, SearchPaneState, render_search_pane};
 use fast_slack_core::ChannelKind;
-use gpui::{Context, FontWeight, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Focusable, FontWeight, div, prelude::*, px, rgb, rgba};
+use std::rc::Rc;
 
 impl SlackApp {
     pub fn render_right_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+
+        if self.right_pane == RightPane::Search {
+            return div()
+                .w(px(420.0))
+                .h_full()
+                .flex_none()
+                .bg(t.canvas_bg)
+                .border_l_1()
+                .border_color(t.border_subtle)
+                .child(self.render_server_search_pane(cx))
+                .into_any_element();
+        }
+
         let title = match &self.right_pane {
             RightPane::Thread(_) => "Thread",
             RightPane::Canvas => "Notes",
-            RightPane::None => "",
+            RightPane::Search | RightPane::None => "",
         };
 
         div()
@@ -70,6 +86,7 @@ impl SlackApp {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.right_pane = RightPane::None;
+                            this.thread_reply_broadcast = false;
                             cx.notify();
                         })),
                     ),
@@ -80,19 +97,85 @@ impl SlackApp {
                     self.render_thread_pane(parent_id, cx).into_any_element()
                 }
                 RightPane::Canvas => self.render_canvas_pane(cx).into_any_element(),
-                RightPane::None => div().into_any_element(),
+                RightPane::Search | RightPane::None => div().into_any_element(),
             })
+            .into_any_element()
+    }
+
+    fn render_server_search_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let weak_select = cx.weak_entity();
+        let weak_close = cx.weak_entity();
+        let weak_filter = cx.weak_entity();
+        let weak_more = cx.weak_entity();
+
+        let state = SearchPaneState {
+            query: &self.search_query,
+            hits: &self.search_hits,
+            total: self.search_total,
+            page: self.search_page,
+            loading: self.search_loading,
+            error: self.search_error.as_deref(),
+            search_input: Some(self.search_input.clone()),
+        };
+
+        let callbacks = SearchPaneCallbacks {
+            on_select_hit: Rc::new(move |channel_id, message_id, _, cx| {
+                let _ = weak_select.update(cx, |this, cx| {
+                    this.select_channel(channel_id.clone(), cx);
+                    this.selected_message = Some((channel_id, message_id));
+                    cx.notify();
+                });
+            }),
+            on_close: Rc::new(move |_, cx| {
+                let _ = weak_close.update(cx, |this, cx| {
+                    this.right_pane = RightPane::None;
+                    cx.notify();
+                });
+            }),
+            on_apply_filter: Some(Rc::new(move |token, window, cx| {
+                let _ = weak_filter.update(cx, |this, cx| {
+                    let prefix = match token.as_str() {
+                        "in:#channel" => "in:#",
+                        "from:@user" => "from:@",
+                        other => other,
+                    };
+                    let insert = format!("{prefix} ");
+                    this.search_input
+                        .update(cx, |inp, cx| inp.insert_str(&insert, cx));
+                    let fh = this.search_input.read(cx).focus_handle(cx);
+                    window.focus(&fh);
+                    cx.notify();
+                });
+            })),
+            on_load_more: Some(Rc::new(move |next_page, _, cx| {
+                let _ = weak_more.update(cx, |this, cx| {
+                    let q = this.search_query.clone();
+                    this.submit_server_search(q, next_page, cx);
+                });
+            })),
+        };
+
+        render_search_pane(self.theme, state, callbacks)
     }
 
     fn render_thread_pane(&self, parent_id: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let ch = self.active_channel();
+        let ch_label = ch
+            .map(|c| match c.kind {
+                ChannelKind::Public => format!("#{}", c.name),
+                ChannelKind::Private => format!("🔒 {}", c.name),
+                ChannelKind::Dm => c.name.clone(),
+            })
+            .unwrap_or_else(|| "channel".to_string());
         let parent_msg = ch.and_then(|c| c.messages.iter().find(|m| m.id == parent_id));
         let replies = ch
             .and_then(|c| c.threads.get(parent_id))
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let thread_non_empty = !self.thread_input.read(cx).value().trim().is_empty();
+        let broadcast_checked = self.thread_reply_broadcast;
+        let parent_id_upload = parent_id.to_string();
 
         // Compact grouping for consecutive replies by the same author
         let mut reply_rows = Vec::with_capacity(replies.len());
@@ -102,6 +185,8 @@ impl SlackApp {
             prev_author = r.user_id.as_str();
             reply_rows.push(self.render_message_row(r, compact, cx).into_any_element());
         }
+
+        let ac_popup = self.active_thread_autocomplete(cx);
 
         div()
             .flex_1()
@@ -137,87 +222,195 @@ impl SlackApp {
                     })
                     .children(reply_rows),
             )
-            // Thread reply composer matching Slack's main composer & split Send button
+            // Thread autocomplete popup + reply composer + "Also send to #channel" checkbox
             .child(
                 div()
-                    .m_4()
-                    .rounded(px(8.0))
-                    .bg(t.surface_bg)
-                    .border_1()
-                    .border_color(t.composer_border)
                     .flex()
                     .flex_col()
-                    .child(div().px_3().py_2p5().child(self.thread_input.clone()))
+                    .when_some(ac_popup, |d, popup| {
+                        let weak = cx.weak_entity();
+                        d.child(render_autocomplete_popup(
+                            &popup,
+                            self.thread_ac.selected_index,
+                            t,
+                            move |replace_from, replacement, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.apply_thread_autocomplete(replace_from, replacement, cx);
+                                    let fh = this.thread_input.read(cx).focus_handle(cx);
+                                    window.focus(&fh);
+                                });
+                            },
+                        ))
+                    })
                     .child(
                         div()
-                            .h(px(36.0))
-                            .px_2p5()
+                            .mx_4()
+                            .mt_2()
+                            .mb_2()
+                            .rounded(px(8.0))
+                            .bg(t.surface_bg)
+                            .border_1()
+                            .border_color(t.composer_border)
                             .flex()
-                            .items_center()
-                            .justify_between()
+                            .flex_col()
+                            .child(div().px_3().py_2p5().child(self.thread_input.clone()))
                             .child(
                                 div()
+                                    .h(px(36.0))
+                                    .px_2p5()
                                     .flex()
                                     .items_center()
-                                    .gap_1p5()
+                                    .justify_between()
                                     .child(
-                                        icon_btn(
-                                            "thread-smile-btn",
-                                            "icons/smile.svg",
-                                            26.0,
-                                            15.0,
-                                            4.0,
-                                            t.text_muted,
-                                            t.surface_hover,
-                                        )
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_emoji_picker(
-                                                EmojiPickerTarget::ThreadComposer,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                icon_btn(
+                                                    "thread-attach-btn",
+                                                    "icons/plus.svg",
+                                                    26.0,
+                                                    13.0,
+                                                    13.0,
+                                                    t.text_muted,
+                                                    t.surface_hover,
+                                                )
+                                                .bg(rgba(0xFFFFFF10))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.trigger_file_upload_picker(
+                                                        Some(parent_id_upload.clone()),
+                                                        cx,
+                                                    );
+                                                })),
+                                            )
+                                            .child(
+                                                icon_btn(
+                                                    "thread-smile-btn",
+                                                    "icons/smile.svg",
+                                                    26.0,
+                                                    15.0,
+                                                    4.0,
+                                                    t.text_muted,
+                                                    t.surface_hover,
+                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.open_emoji_picker(
+                                                        EmojiPickerTarget::ThreadComposer,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                            )
+                                            .child(
+                                                icon_btn(
+                                                    "thread-at-btn",
+                                                    "icons/at.svg",
+                                                    26.0,
+                                                    15.0,
+                                                    4.0,
+                                                    t.text_muted,
+                                                    t.surface_hover,
+                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.thread_input
+                                                        .update(cx, |i, cx| i.insert_str("@", cx));
+                                                    let fh = this
+                                                        .thread_input
+                                                        .read(cx)
+                                                        .focus_handle(cx);
+                                                    window.focus(&fh);
+                                                })),
+                                            ),
                                     )
-                                    .child(mono_icon("icons/at.svg", 15.0, t.text_muted)),
-                            )
+                                    .child(
+                                        div()
+                                            .id("thread-send-btn")
+                                            .h(px(28.0))
+                                            .rounded(px(4.0))
+                                            .bg(if thread_non_empty {
+                                                t.send_green
+                                            } else {
+                                                rgba(0x00000000).into()
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let txt = this
+                                                    .thread_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_string();
+                                                if !txt.is_empty() {
+                                                    this.thread_input
+                                                        .update(cx, |i, cx| i.clear(cx));
+                                                    this.send_thread_reply(txt, cx);
+                                                }
+                                            }))
+                                            .child(
+                                                div()
+                                                    .w(px(32.0))
+                                                    .h_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(mono_icon(
+                                                        "icons/send.svg",
+                                                        14.0,
+                                                        if thread_non_empty {
+                                                            rgb(0xFFFFFF).into()
+                                                        } else {
+                                                            t.text_muted
+                                                        },
+                                                    )),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    // "Also send to #channel" checkbox (`reply_broadcast`)
+                    .child(
+                        div()
+                            .id("thread-broadcast-toggle")
+                            .mx_4()
+                            .mb_3()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.thread_reply_broadcast = !this.thread_reply_broadcast;
+                                cx.notify();
+                            }))
                             .child(
                                 div()
-                                    .id("thread-send-btn")
-                                    .h(px(28.0))
-                                    .rounded(px(4.0))
-                                    .bg(if thread_non_empty {
-                                        t.send_green
+                                    .size(px(15.0))
+                                    .rounded(px(3.5))
+                                    .bg(if broadcast_checked {
+                                        t.link_blue
                                     } else {
-                                        rgba(0x00000000).into()
+                                        t.surface_bg
+                                    })
+                                    .border_1()
+                                    .border_color(if broadcast_checked {
+                                        t.link_blue
+                                    } else {
+                                        t.border
                                     })
                                     .flex()
                                     .items_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let txt =
-                                            this.thread_input.read(cx).value().trim().to_string();
-                                        if !txt.is_empty() {
-                                            this.thread_input.update(cx, |i, cx| i.clear(cx));
-                                            this.send_thread_reply(txt, cx);
-                                        }
-                                    }))
-                                    .child(
-                                        div()
-                                            .w(px(32.0))
-                                            .h_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(mono_icon(
-                                                "icons/send.svg",
-                                                14.0,
-                                                if thread_non_empty {
-                                                    rgb(0xFFFFFF).into()
-                                                } else {
-                                                    t.text_muted
-                                                },
-                                            )),
-                                    ),
+                                    .justify_center()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0xFFFFFF))
+                                    .child(if broadcast_checked { "✓" } else { "" }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(t.text_secondary)
+                                    .child(format!("Also send to {ch_label}")),
                             ),
                     ),
             )

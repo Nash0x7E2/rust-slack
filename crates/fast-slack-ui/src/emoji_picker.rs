@@ -1,12 +1,9 @@
 use crate::app::{EmojiPickerTarget, SlackApp};
 use crate::assets::has_dynamic_asset;
 use crate::components::mono_icon;
-use fast_slack_core::{
-    EmojiCategory, EmojiEntry, EmojiSkinTone, active_colon_query, query_emoji_picker,
-};
+use fast_slack_core::{EmojiCategory, EmojiEntry, EmojiSkinTone, query_emoji_picker};
 use gpui::{
-    AnyElement, Context, Focusable, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px,
-    rgb, rgba,
+    AnyElement, Context, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px, rgb, rgba,
 };
 
 impl SlackApp {
@@ -272,92 +269,6 @@ impl SlackApp {
                     .child(entry.glyph)
                     .into_any_element()
             })
-    }
-
-    /// Slack-style inline `:shortcode` autocomplete popover rendered directly above the composer
-    /// when typing `:cra`, `:roc`, `:thu`, etc.
-    pub fn render_colon_emoji_autocomplete(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let val = self.composer_input.read(cx).value().to_string();
-        let (colon_pos, query) = active_colon_query(&val)?;
-        let matches = query_emoji_picker(
-            query,
-            EmojiCategory::Frequent,
-            self.emoji_skin_tone,
-            &self.custom_emojis,
-            8,
-        );
-        if matches.is_empty() {
-            return None;
-        }
-        let t = self.theme;
-
-        Some(
-            div()
-                .mx_5()
-                .mb_1()
-                .rounded(px(8.0))
-                .bg(t.surface_bg)
-                .border_1()
-                .border_color(t.border)
-                .shadow_md()
-                .py_1()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px_3()
-                        .py_0p5()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.text_muted)
-                        .child(format!("Emoji matching :{query}")),
-                )
-                .children(matches.into_iter().enumerate().map(|(idx, entry)| {
-                    let sc = entry.shortcode.clone();
-                    let insert_val = if entry.custom_url.is_some() {
-                        format!(":{sc}: ")
-                    } else {
-                        format!("{} ", entry.glyph)
-                    };
-                    div()
-                        .id(SharedString::from(format!("colon-ac-{idx}-{sc}")))
-                        .px_3()
-                        .h(px(30.0))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t.sidebar_active).text_color(rgb(0xFFFFFF)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.composer_input.update(cx, |inp, cx| {
-                                inp.replace_tail_from(colon_pos, &insert_val, cx);
-                            });
-                            let fh = this.composer_input.read(cx).focus_handle(cx);
-                            window.focus(&fh);
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_size(px(16.0)).child(entry.glyph.clone()))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(t.text_primary)
-                                        .child(format!(":{sc}:")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(t.text_muted)
-                                .child(entry.name),
-                        )
-                })),
-        )
     }
 
     /// Modal dialog to create a new Slack channel (public or private).

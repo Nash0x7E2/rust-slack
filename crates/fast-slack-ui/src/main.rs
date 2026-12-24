@@ -121,7 +121,14 @@ fn main() {
             },
             move |window, cx| {
                 let app = cx.new(|cx| {
-                    SlackApp::new(token_mode, trace_wire, bench_scroll, demo_send_clone, cx)
+                    SlackApp::new(
+                        token_mode,
+                        trace_wire,
+                        bench_scroll,
+                        demo_send_clone,
+                        window,
+                        cx,
+                    )
                 });
                 let fh = app.read(cx).focus_handle.clone();
                 window.focus(&fh);

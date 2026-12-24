@@ -1,5 +1,6 @@
-use crate::app::{NavTab, RightPane, SlackApp};
+use crate::app::{CenterStage, NavTab, RightPane, SlackApp};
 use crate::components::{avatar_badge, mono_icon, user_avatar};
+use fast_slack_core::BackendCommand;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 impl SlackApp {
@@ -13,6 +14,7 @@ impl SlackApp {
             .filter(|c| c.kind == fast_slack_core::ChannelKind::Dm)
             .map(|c| c.unread_count)
             .sum();
+        let activity_unreads = self.unread_activity_count();
 
         div()
             .w(px(70.0)) // Exact Slack IA4 p-tab_rail width
@@ -72,14 +74,14 @@ impl SlackApp {
                         "icons/bell.svg",
                         "Activity",
                         NavTab::Activity,
-                        0,
+                        activity_unreads,
                         cx,
                     ))
                     .child(self.rail_nav_item(
                         "rail-canvases",
                         "icons/canvas.svg",
                         "icons/canvas.svg",
-                        "Files",
+                        "Notes",
                         NavTab::Canvases,
                         0,
                         cx,
@@ -177,7 +179,11 @@ impl SlackApp {
                                     .bottom(px(-3.0))
                                     .size(px(12.0))
                                     .rounded_full()
-                                    .bg(t.presence_green)
+                                    .bg(if me.online {
+                                        t.presence_green
+                                    } else {
+                                        t.presence_away
+                                    })
                                     .border_2()
                                     .border_color(t.rail_bg),
                             ),
@@ -207,11 +213,16 @@ impl SlackApp {
             .gap_0p5()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_nav = tab;
-                if tab == NavTab::Canvases {
-                    this.right_pane = RightPane::Canvas;
+                if tab == NavTab::Activity {
+                    this.open_activity_stage(cx);
+                } else {
+                    this.active_nav = tab;
+                    this.center_stage = CenterStage::Channel;
+                    if tab == NavTab::Canvases {
+                        this.right_pane = RightPane::Canvas;
+                    }
+                    cx.notify();
                 }
-                cx.notify();
             }))
             .child(
                 div()
@@ -289,7 +300,7 @@ impl SlackApp {
                     .absolute()
                     .left(px(74.0))
                     .top(px(46.0))
-                    .w(px(280.0))
+                    .w(px(300.0))
                     .bg(t.surface_bg)
                     .border_1()
                     .border_color(t.border)
@@ -310,7 +321,12 @@ impl SlackApp {
                     )
                     .children(self.workspaces.iter().enumerate().map(|(ix, ws)| {
                         let wid = ws.id.clone();
+                        let remove_wid = ws.id.clone();
                         let selected = wid == active_id;
+                        let is_saved_account = self
+                            .workspace_accounts
+                            .iter()
+                            .any(|a| a.team_id == wid);
                         let count = self
                             .channels
                             .iter()
@@ -323,6 +339,7 @@ impl SlackApp {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .cursor_pointer()
                             .hover(|s| s.bg(t.surface_hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -330,6 +347,8 @@ impl SlackApp {
                             }))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap_2p5()
@@ -342,6 +361,8 @@ impl SlackApp {
                                     ))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .flex()
                                             .flex_col()
                                             .child(
@@ -349,34 +370,103 @@ impl SlackApp {
                                                     .text_size(px(14.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(t.text_primary)
+                                                    .truncate()
                                                     .child(ws.name.clone()),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(12.0))
                                                     .text_color(t.text_muted)
-                                                    .child(format!(
-                                                        "{} · {} channels",
-                                                        ws.domain, count
-                                                    )),
+                                                    .truncate()
+                                                    .child(if count > 0 {
+                                                        format!("{} · {} channels", ws.domain, count)
+                                                    } else {
+                                                        ws.domain.clone()
+                                                    }),
                                             ),
                                     ),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
-                                    .text_color(if selected {
-                                        t.presence_green
-                                    } else {
-                                        t.text_muted
-                                    })
-                                    .child(if selected {
-                                        "✓".to_string()
-                                    } else {
-                                        format!("⌘{}", ix + 1)
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(if selected {
+                                                t.presence_green
+                                            } else {
+                                                t.text_muted
+                                            })
+                                            .child(if selected {
+                                                "✓".to_string()
+                                            } else {
+                                                format!("⌘{}", ix + 1)
+                                            }),
+                                    )
+                                    .when(is_saved_account, |d| {
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "ws-remove-{remove_wid}"
+                                                )))
+                                                .size(px(22.0))
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(13.0))
+                                                .text_color(t.text_muted)
+                                                .hover(|s| {
+                                                    s.bg(rgba(0xCD255333))
+                                                        .text_color(rgb(0xF87171))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.remove_workspace(remove_wid.clone(), cx);
+                                                }))
+                                                .child("×"),
+                                        )
                                     }),
                             )
-                    })),
+                    }))
+                    // Divider + Add Workspace button
+                    .child(div().my_1p5().h(px(1.0)).w_full().bg(t.border_subtle))
+                    .child(
+                        div()
+                            .id("ws-add-workspace-btn")
+                            .mx_2()
+                            .px_2p5()
+                            .py_2()
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_auth_screen(true, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .size(px(24.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgba(0xFFFFFF14))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(mono_icon("icons/plus.svg", 13.0, t.text_primary)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child("Add workspace"),
+                            ),
+                    ),
             )
     }
 
@@ -384,6 +474,8 @@ impl SlackApp {
         let t = self.theme;
         let me = self.current_user_profile();
         let is_bot = self.is_bot_mode;
+        let is_away = !me.online;
+        let muted = self.notifications_muted;
 
         div()
             .id("profile-popover-backdrop")
@@ -399,7 +491,7 @@ impl SlackApp {
                     .absolute()
                     .left(px(74.0))
                     .bottom(px(14.0))
-                    .w(px(276.0))
+                    .w(px(286.0))
                     .bg(t.surface_bg)
                     .border_1()
                     .border_color(t.border)
@@ -426,6 +518,8 @@ impl SlackApp {
                             ))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
@@ -433,17 +527,162 @@ impl SlackApp {
                                             .text_size(px(14.0))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(t.text_primary)
+                                            .truncate()
                                             .child(me.name.clone()),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(t.text_muted)
+                                            .truncate()
                                             .child(if me.status_text.is_empty() {
                                                 format!("@{}", me.handle)
                                             } else {
                                                 format!("{} {}", me.status_emoji, me.status_text)
                                             }),
+                                    ),
+                            ),
+                    )
+                    // Status, Presence & Notification controls
+                    .child(
+                        div()
+                            .py_1p5()
+                            .border_b_1()
+                            .border_color(t.border_subtle)
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("prof-set-status-btn")
+                                    .mx_2()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(6.0))
+                                    .border_1()
+                                    .border_color(t.border_subtle)
+                                    .bg(t.canvas_bg)
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_status_modal(window, cx);
+                                    }))
+                                    .child(mono_icon("icons/smile.svg", 14.0, t.text_secondary))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(t.text_primary)
+                                            .child(if me.status_text.is_empty() {
+                                                "Set status…".to_string()
+                                            } else {
+                                                "Update your status…".to_string()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("prof-toggle-presence")
+                                    .mt_1()
+                                    .px_3()
+                                    .py_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let next_away = !is_away;
+                                        this.status_modal.is_away = next_away;
+                                        if let Some(u) = this.users.get_mut(&this.current_user_id) {
+                                            u.online = !next_away;
+                                        }
+                                        this.backend
+                                            .send(BackendCommand::SetPresence { away: next_away });
+                                        this.profile_menu_open = false;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .size(px(8.0))
+                                                    .rounded_full()
+                                                    .bg(if is_away {
+                                                        t.presence_away
+                                                    } else {
+                                                        t.presence_green
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.5))
+                                                    .text_color(t.text_primary)
+                                                    .child(if is_away {
+                                                        "Set yourself as active"
+                                                    } else {
+                                                        "Set yourself as away"
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(t.text_muted)
+                                            .child(if is_away { "Away" } else { "Active" }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("prof-toggle-mute")
+                                    .px_3()
+                                    .py_1p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_notifications_muted(cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(mono_icon(
+                                                "icons/bell.svg",
+                                                14.0,
+                                                if muted {
+                                                    t.presence_away
+                                                } else {
+                                                    t.text_secondary
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.5))
+                                                    .text_color(t.text_primary)
+                                                    .child(if muted {
+                                                        "Resume notifications"
+                                                    } else {
+                                                        "Mute notifications"
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(if muted {
+                                                t.presence_away
+                                            } else {
+                                                t.text_muted
+                                            })
+                                            .child(if muted { "Muted" } else { "On" }),
                                     ),
                             ),
                     )

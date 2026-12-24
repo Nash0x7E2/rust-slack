@@ -6,7 +6,6 @@ use gpui::{AnyElement, FontWeight, Hsla, ObjectFit, SharedString, div, img, prel
 
 /// Deterministic `remote/unfurl/...` dynamic asset key for caching external unfurl and Block Kit
 /// thumbnails without adding hash crate dependencies.
-#[allow(dead_code)]
 pub fn unfurl_asset_key(url: &str) -> String {
     if url.starts_with("remote/") {
         return url.to_string();
@@ -21,7 +20,6 @@ pub fn unfurl_asset_key(url: &str) -> String {
 
 /// Resolve a Slack attachment `color` string (`"good"`, `"warning"`, `"danger"`, `"#36a64f"`,
 /// `"1D9BD1"`, `"#abc"`) into a themed GPUI [`Hsla`] accent bar color.
-#[allow(dead_code)]
 pub fn parse_unfurl_accent_color(color: Option<&str>, theme: SlackTheme) -> Hsla {
     let Some(raw) = color.map(str::trim).filter(|s| !s.is_empty()) else {
         return theme.border;
@@ -52,7 +50,6 @@ pub fn parse_unfurl_accent_color(color: Option<&str>, theme: SlackTheme) -> Hsla
 
 /// Render Slack-authentic link unfurl cards with a 3px colored left accent bar, service name,
 /// clickable title (`cx.open_url`), description text, optional thumbnail/image, and footer.
-#[allow(dead_code)]
 pub fn render_unfurls(unfurls: &[MessageUnfurl], theme: SlackTheme) -> impl IntoElement {
     div()
         .mt_1p5()
@@ -213,7 +210,6 @@ fn render_single_unfurl(idx: usize, unfurl: &MessageUnfurl, t: SlackTheme) -> im
 
 /// Render Slack Block Kit cards (`Header`, `Section` with optional 2-column fields grid and
 /// accessory image, `Divider`, `Context`, and `Image`) matching `SlackTheme`.
-#[allow(dead_code)]
 pub fn render_block_cards(blocks: &[BlockCard], theme: SlackTheme) -> impl IntoElement {
     div()
         .mt_1p5()

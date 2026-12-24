@@ -252,6 +252,50 @@ impl SlackApp {
                             },
                         ))
                     })
+                    .when(query.len() >= 2, |d| {
+                        let search_q = self.switcher_input.read(cx).value().trim().to_string();
+                        d.child(
+                            div()
+                                .id("qs-server-search-row")
+                                .mx_3()
+                                .my_1()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(t.canvas_bg)
+                                .border_1()
+                                .border_color(t.border_subtle)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.sidebar_active).text_color(rgb(0xFFFFFF)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_quick_switcher(cx);
+                                    this.submit_server_search(search_q.clone(), 1, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(mono_icon("icons/search.svg", 14.0, t.link_blue))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(t.text_primary)
+                                                .child(format!("Search all Slack messages for \"{query}\"")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(t.text_muted)
+                                        .child("Server search →"),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .h(px(32.0))

@@ -1,21 +1,114 @@
 use crate::app::{EmojiPickerTarget, RightPane, SlackApp};
 use crate::assets::has_dynamic_asset;
+use crate::channel_details::ChannelDetailsTab;
 use crate::components::{icon_btn, mono_icon, user_avatar};
+use crate::context_menu::format_reaction_tooltip;
 use crate::markdown::{MrkdwnContext, render_slack_markdown};
+use crate::media_viewer::render_inline_image_card;
+use crate::theme::SlackTheme;
+use crate::unfurl::{render_block_cards, render_unfurls};
 use fast_slack_core::{
     ChannelKind, ResolvedEmoji, SlackChannel, SlackMessage, render_reaction_glyph,
     resolve_shortcode,
 };
-use gpui::{Context, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px, rgb, rgba};
+use gpui::{
+    Context, FontWeight, MouseButton, ObjectFit, SharedString, Window, div, img, prelude::*, px,
+    rgb, rgba,
+};
+
+struct ReactionTooltip {
+    text: SharedString,
+    theme: SlackTheme,
+}
+
+impl Render for ReactionTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded(px(6.0))
+            .bg(rgba(0x111418F2))
+            .border_1()
+            .border_color(self.theme.border)
+            .shadow_md()
+            .text_size(px(12.0))
+            .text_color(rgb(0xFFFFFF))
+            .child(self.text.clone())
+    }
+}
 
 impl SlackApp {
     pub fn render_message_stage(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
-        let ch = self.active_channel();
+        let show_join_bar = self
+            .active_channel()
+            .is_some_and(|c| !c.is_member && c.kind == ChannelKind::Public);
+        let join_ch_name = self
+            .active_channel()
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+
+        let header = self
+            .render_channel_header(self.active_channel(), cx)
+            .into_any_element();
+        let tabs = self.render_channel_tabs(cx).into_any_element();
+        let feed = self.render_feed_scroll(cx).into_any_element();
+        let footer = if show_join_bar {
+            div()
+                .mx_5()
+                .mb_4()
+                .p_4()
+                .rounded(px(10.0))
+                .bg(t.surface_bg)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t.text_primary)
+                                .child(format!("You are viewing #{join_ch_name}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(t.text_muted)
+                                .child("Join the channel to read history and send messages."),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("join-channel-btn")
+                        .px_4()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .bg(t.send_green)
+                        .hover(|s| s.bg(t.send_green_hover))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xFFFFFF))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.join_active_channel(cx);
+                        }))
+                        .child("Join Channel"),
+                )
+                .into_any_element()
+        } else {
+            self.render_composer(window, cx).into_any_element()
+        };
 
         div()
             .flex_1()
@@ -25,9 +118,9 @@ impl SlackApp {
             .flex()
             .flex_col()
             // 1. Channel / DM Header (49px, Slack IA4 layout)
-            .child(self.render_channel_header(ch, cx))
+            .child(header)
             // 2. Signature Slack IA4 36px Channel Tabs / Bookmarks Bar
-            .child(self.render_channel_tabs(cx))
+            .child(tabs)
             // Optional error banner with dismiss button
             .when_some(self.status_error.as_deref(), |d, err| {
                 d.child(
@@ -63,61 +156,9 @@ impl SlackApp {
                 )
             })
             // 3. Scrollable Message Feed
-            .child(self.render_feed_scroll(ch, cx))
-            // 4. Join Channel Bar (when previewing an unjoined public channel) OR Composer Card
-            .child(if ch.is_some_and(|c| !c.is_member && c.kind == ChannelKind::Public) {
-                let ch_name = ch.map(|c| c.name.clone()).unwrap_or_default();
-                div()
-                    .mx_5()
-                    .mb_4()
-                    .p_4()
-                    .rounded(px(10.0))
-                    .bg(t.surface_bg)
-                    .border_1()
-                    .border_color(t.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_size(px(15.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(t.text_primary)
-                                    .child(format!("You are viewing #{ch_name}")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(t.text_muted)
-                                    .child("Join the channel to read history and send messages."),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("join-channel-btn")
-                            .px_4()
-                            .py_2()
-                            .rounded(px(6.0))
-                            .bg(t.send_green)
-                            .hover(|s| s.bg(t.send_green_hover))
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xFFFFFF))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.join_active_channel(cx);
-                            }))
-                            .child("Join Channel"),
-                    )
-                    .into_any_element()
-            } else {
-                self.render_composer(window, cx).into_any_element()
-            })
+            .child(feed)
+            // 4. Join Channel Bar OR Composer Card
+            .child(footer)
     }
 
     fn render_channel_header(
@@ -185,27 +226,45 @@ impl SlackApp {
                             })),
                         )
                     })
-                    .child(match ch {
-                        Some(c) => match c.kind {
-                            ChannelKind::Public => {
-                                mono_icon("icons/hash.svg", 16.0, t.text_primary).into_any_element()
-                            }
-                            ChannelKind::Private => {
-                                mono_icon("icons/lock.svg", 15.0, t.text_primary).into_any_element()
-                            }
-                            ChannelKind::Dm => div().into_any_element(),
-                        },
-                        None => div().into_any_element(),
-                    })
                     .child(
                         div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text_primary)
+                            .id("header-channel-title-btn")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_channel_details(ChannelDetailsTab::About, cx);
+                            }))
                             .child(match ch {
-                                Some(c) => c.name.clone(),
-                                None => "Loading…".into(),
-                            }),
+                                Some(c) => match c.kind {
+                                    ChannelKind::Public => {
+                                        mono_icon("icons/hash.svg", 16.0, t.text_primary)
+                                            .into_any_element()
+                                    }
+                                    ChannelKind::Private => {
+                                        mono_icon("icons/lock.svg", 15.0, t.text_primary)
+                                            .into_any_element()
+                                    }
+                                    ChannelKind::Dm => div().into_any_element(),
+                                },
+                                None => div().into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(18.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.text_primary)
+                                    .child(match ch {
+                                        Some(c) => c.name.clone(),
+                                        None => "Loading…".into(),
+                                    }),
+                            )
+                            .child(mono_icon("icons/chevron-down.svg", 12.0, t.text_muted)),
                     )
                     .when_some(
                         ch.filter(|c| !c.topic.is_empty() && c.kind != ChannelKind::Dm),
@@ -227,8 +286,14 @@ impl SlackApp {
                     .items_center()
                     .gap_2()
                     .when_some(ch, |d, c| {
+                        let member_count = self
+                            .channel_members
+                            .get(&c.id)
+                            .map(|m| m.len())
+                            .unwrap_or(c.member_ids.len());
                         d.child(
                             div()
+                                .id("header-members-btn")
                                 .h(px(28.0))
                                 .px_1p5()
                                 .rounded(px(6.0))
@@ -237,6 +302,9 @@ impl SlackApp {
                                 .items_center()
                                 .gap_1p5()
                                 .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_channel_details(ChannelDetailsTab::Members, cx);
+                                }))
                                 .child(div().flex().items_center().children(
                                     member_avatars.into_iter().enumerate().map(
                                         |(idx, (uid, init, col))| {
@@ -252,7 +320,7 @@ impl SlackApp {
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(t.text_secondary)
-                                        .child(c.member_ids.len().to_string()),
+                                        .child(member_count.to_string()),
                                 ),
                         )
                     })
@@ -263,9 +331,16 @@ impl SlackApp {
                             28.0,
                             16.0,
                             6.0,
-                            t.text_secondary,
+                            if self.notifications_muted {
+                                t.presence_away
+                            } else {
+                                t.text_secondary
+                            },
                             t.surface_hover,
-                        ),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_notifications_muted(cx);
+                        })),
                     )
                     .child(
                         icon_btn(
@@ -278,7 +353,7 @@ impl SlackApp {
                             t.surface_hover,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_quick_switcher(window, cx);
+                            this.open_search_pane(window, cx);
                         })),
                     )
                     .child(
@@ -292,7 +367,7 @@ impl SlackApp {
                             t.surface_hover,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_canvas_pane(cx);
+                            this.open_channel_details(ChannelDetailsTab::Pins, cx);
                         })),
                     ),
             )
@@ -360,116 +435,133 @@ impl SlackApp {
             )
     }
 
-    fn render_feed_scroll(
-        &self,
-        ch: Option<&SlackChannel>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_feed_scroll(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let anchor_id = self.scroll_to_anchor_msg_id.take();
+        let is_loading_older = self.loading_older_channel.as_deref()
+            == Some(self.active_channel_id.as_str());
+
+        let mut elements: Vec<gpui::AnyElement> = Vec::new();
+        let mut scroll_anchor_idx: Option<usize> = None;
+
+        if let Some(c) = self.active_channel() {
+            let mut prev_date: &str = "";
+            let mut prev_author: &str = "";
+            elements.reserve(c.messages.len() + 2);
+
+            // Channel intro hero at top of feed
+            elements.push(
+                div()
+                    .px_5()
+                    .pt_3()
+                    .pb_4()
+                    .child(
+                        div()
+                            .text_size(px(22.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_primary)
+                            .child(match c.kind {
+                                ChannelKind::Public => format!("# {}", c.name),
+                                ChannelKind::Private => format!("Private group: {}", c.name),
+                                ChannelKind::Dm => c.name.clone(),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_size(px(14.0))
+                            .text_color(t.text_secondary)
+                            .child(if c.topic.is_empty() {
+                                "This is the very beginning of your direct message history."
+                                    .to_string()
+                            } else {
+                                c.topic.clone()
+                            }),
+                    )
+                    .into_any_element(),
+            );
+
+            if c.has_more_history {
+                elements.push(
+                    div()
+                        .px_5()
+                        .pb_3()
+                        .flex()
+                        .child(
+                            div()
+                                .id("load-older-msgs-btn")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(6.0))
+                                .bg(t.surface_bg)
+                                .border_1()
+                                .border_color(t.border)
+                                .hover(|s| s.bg(t.surface_hover))
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.link_blue)
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.load_older_messages(cx);
+                                }))
+                                .child(if is_loading_older {
+                                    "Loading older messages…"
+                                } else {
+                                    "Load older messages…"
+                                }),
+                        )
+                        .into_any_element(),
+                );
+            }
+
+            for msg in &c.messages {
+                if msg.date_label.as_str() != prev_date {
+                    prev_date = msg.date_label.as_str();
+                    prev_author = "";
+                    elements.push(self.render_date_divider(prev_date).into_any_element());
+                }
+                if anchor_id.as_deref() == Some(msg.id.as_str()) {
+                    scroll_anchor_idx = Some(elements.len());
+                }
+                let compact = msg.user_id.as_str() == prev_author;
+                prev_author = msg.user_id.as_str();
+                elements.push(self.render_message_row(msg, compact, cx).into_any_element());
+            }
+
+            if self.bench_scroll_active {
+                for i in 0..80 {
+                    elements.push(
+                        div()
+                            .px_5()
+                            .py_1p5()
+                            .text_size(px(15.0))
+                            .text_color(t.text_secondary)
+                            .child(format!(
+                                "Benchmark timeline row #{i} — 120Hz Metal scroll verification"
+                            ))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        if let Some(idx) = scroll_anchor_idx {
+            self.feed_scroll.scroll_to_top_of_item(idx);
+        }
+
         div()
             .id("message-feed-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.feed_scroll)
+            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                this.maybe_auto_load_older(cx);
+            }))
             .py_3()
             .flex()
             .flex_col()
-            .when_some(ch, |d, c| {
-                let mut prev_date: &str = "";
-                let mut prev_author: &str = "";
-                let mut elements = Vec::with_capacity(c.messages.len() + 2);
-
-                // Channel intro hero at top of feed
-                elements.push(
-                    div()
-                        .px_5()
-                        .pt_3()
-                        .pb_4()
-                        .child(
-                            div()
-                                .text_size(px(22.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t.text_primary)
-                                .child(match c.kind {
-                                    ChannelKind::Public => format!("# {}", c.name),
-                                    ChannelKind::Private => format!("Private group: {}", c.name),
-                                    ChannelKind::Dm => c.name.clone(),
-                                }),
-                        )
-                        .child(
-                            div()
-                                .mt_1()
-                                .text_size(px(14.0))
-                                .text_color(t.text_secondary)
-                                .child(if c.topic.is_empty() {
-                                    "This is the very beginning of your direct message history."
-                                        .to_string()
-                                } else {
-                                    c.topic.clone()
-                                }),
-                        )
-                        .into_any_element(),
-                );
-
-                if c.has_more_history {
-                    elements.push(
-                        div()
-                            .px_5()
-                            .pb_3()
-                            .flex()
-                            .child(
-                                div()
-                                    .id("load-older-msgs-btn")
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(px(6.0))
-                                    .bg(t.surface_bg)
-                                    .border_1()
-                                    .border_color(t.border)
-                                    .hover(|s| s.bg(t.surface_hover))
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.link_blue)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.load_older_messages(cx);
-                                    }))
-                                    .child("Load older messages…"),
-                            )
-                            .into_any_element(),
-                    );
-                }
-
-                for msg in &c.messages {
-                    if msg.date_label.as_str() != prev_date {
-                        prev_date = msg.date_label.as_str();
-                        prev_author = "";
-                        elements.push(self.render_date_divider(prev_date).into_any_element());
-                    }
-                    let compact = msg.user_id.as_str() == prev_author;
-                    prev_author = msg.user_id.as_str();
-                    elements.push(self.render_message_row(msg, compact, cx).into_any_element());
-                }
-
-                if self.bench_scroll_active {
-                    for i in 0..80 {
-                        elements.push(
-                            div()
-                                .px_5()
-                                .py_1p5()
-                                .text_size(px(15.0))
-                                .text_color(t.text_secondary)
-                                .child(format!(
-                                    "Benchmark timeline row #{i} — 120Hz Metal scroll verification"
-                                ))
-                                .into_any_element(),
-                        );
-                    }
-                }
-
-                d.children(elements)
-            })
+            .children(elements)
     }
 
     fn channel_tab_item(
@@ -579,13 +671,49 @@ impl SlackApp {
                 .any(|r| r.kind == kind && r.reacted_by_me)
         };
 
+        let is_selected = self
+            .selected_message
+            .as_ref()
+            .is_some_and(|(cid, id)| cid == &ch_id && id == &mid);
+        let sel_ch_id = ch_id.clone();
+        let sel_mid = mid.clone();
+        let ctx_ch_id = ch_id.clone();
+        let ctx_mid = mid.clone();
+        let ctx_text = msg.text.clone();
+        let more_ch_id = ch_id.clone();
+        let more_mid = mid.clone();
+        let more_text = msg.text.clone();
+
         div()
             .id(SharedString::from(format!("msg-{mid}")))
             .group("msg-row")
             .relative()
             .px_5()
             .py(if compact { px(3.0) } else { px(7.0) })
-            .hover(|s| s.bg(t.row_hover))
+            .when(is_selected, |d| {
+                d.bg(t.reaction_active_bg)
+                    .border_l_2()
+                    .border_color(t.link_blue)
+            })
+            .when(!is_selected, |d| d.hover(|s| s.bg(t.row_hover)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selected_message = Some((sel_ch_id.clone(), sel_mid.clone()));
+                let fh = this.focus_handle.clone();
+                window.focus(&fh);
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_message_context_menu(
+                        ctx_ch_id.clone(),
+                        ctx_mid.clone(),
+                        ctx_text.clone(),
+                        is_own_message,
+                        cx,
+                    );
+                }),
+            )
             .flex()
             .items_start()
             .gap_2p5()
@@ -722,8 +850,30 @@ impl SlackApp {
                                 .mt_1()
                                 .flex()
                                 .flex_col()
-                                .gap_1()
+                                .gap_1p5()
                                 .children(msg.files.iter().map(|f| {
+                                    if f.is_image {
+                                        let has_asset = f
+                                            .thumb_asset_key
+                                            .as_deref()
+                                            .is_some_and(has_dynamic_asset);
+                                        let weak = cx.weak_entity();
+                                        return render_inline_image_card(
+                                            f,
+                                            has_asset,
+                                            t,
+                                            move |media, _, cx| {
+                                                let _ = weak.update(cx, |this, cx| {
+                                                    this.lightbox_media = Some(media);
+                                                    cx.notify();
+                                                });
+                                            },
+                                            |url, _, cx| {
+                                                cx.open_url(&url);
+                                            },
+                                        )
+                                        .into_any_element();
+                                    }
                                     let url_opt = f.url.clone();
                                     let kb = (f.size as f64 / 1024.0).max(0.1);
                                     let size_label = if kb >= 1024.0 {
@@ -779,8 +929,15 @@ impl SlackApp {
                                                         )),
                                                 ),
                                         )
+                                        .into_any_element()
                                 })),
                         )
+                    })
+                    .when(!msg.unfurls.is_empty(), |d| {
+                        d.child(render_unfurls(&msg.unfurls, t))
+                    })
+                    .when(!msg.blocks.is_empty(), |d| {
+                        d.child(render_block_cards(&msg.blocks, t))
                     })
                     .when(!msg.reactions.is_empty(), |d| {
                         let add_ch = ch_id.clone();
@@ -804,6 +961,11 @@ impl SlackApp {
                                         _ => None,
                                     };
                                     let glyph = render_reaction_glyph(&r.kind, &self.custom_emojis);
+                                    let tooltip_text = SharedString::from(format_reaction_tooltip(
+                                        r,
+                                        &self.users,
+                                        &self.current_user_id,
+                                    ));
                                     div()
                                         .id(SharedString::from(format!("react-{r_mid}-{r_kind}")))
                                         .h(px(24.0))
@@ -826,7 +988,16 @@ impl SlackApp {
                                         .text_size(px(12.0))
                                         .text_color(t.text_primary)
                                         .cursor_pointer()
+                                        .tooltip(move |_, cx| {
+                                            let txt = tooltip_text.clone();
+                                            cx.new(|_| ReactionTooltip {
+                                                text: txt,
+                                                theme: t,
+                                            })
+                                            .into()
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
                                             this.toggle_reaction(
                                                 r_mid.clone(),
                                                 r_kind.clone(),
@@ -1003,6 +1174,7 @@ impl SlackApp {
                                 t.surface_hover,
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.start_editing_message(
                                     edit_mid.clone(),
                                     edit_txt.clone(),
@@ -1022,10 +1194,32 @@ impl SlackApp {
                                 rgba(0xCD255333),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.delete_message(del_mid.clone(), cx);
                             })),
                         )
-                    }),
+                    })
+                    .child(
+                        icon_btn(
+                            SharedString::from(format!("hact-{mid}-more")),
+                            "icons/more-vert.svg",
+                            28.0,
+                            15.0,
+                            6.0,
+                            t.text_secondary,
+                            t.surface_hover,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_message_context_menu(
+                                more_ch_id.clone(),
+                                more_mid.clone(),
+                                more_text.clone(),
+                                is_own_message,
+                                cx,
+                            );
+                        })),
+                    ),
             )
     }
 

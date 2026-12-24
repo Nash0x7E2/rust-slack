@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::components::{mono_icon, user_avatar};
 use crate::text_input::SlackTextInput;
 use crate::theme::SlackTheme;

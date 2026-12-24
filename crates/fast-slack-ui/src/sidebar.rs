@@ -1,4 +1,4 @@
-use crate::app::{NavTab, SlackApp};
+use crate::app::{CenterStage, NavTab, SlackApp};
 use crate::components::{icon_btn, mono_icon, user_avatar};
 use fast_slack_core::{ChannelKind, SlackChannel};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
@@ -180,6 +180,7 @@ impl SlackApp {
                             "ql-unreads",
                             "icons/unread.svg",
                             "Unread messages",
+                            false,
                             cx,
                             |this, cx| {
                                 if let Some(ch) = this.channels.iter().find(|c| c.unread_count > 0) {
@@ -192,27 +193,27 @@ impl SlackApp {
                             "ql-threads",
                             "icons/reply.svg",
                             "Threads",
+                            self.center_stage == CenterStage::Threads,
                             cx,
                             |this, cx| {
-                                if let Some(ch) = this.active_channel()
-                                    && let Some(msg) = ch.messages.iter().find(|m| m.reply_count > 0)
-                                {
-                                    let mid = msg.id.clone();
-                                    this.open_thread(mid, cx);
-                                }
+                                this.open_threads_stage(cx);
                             },
                         ))
                         .child(self.sidebar_quick_link(
                             "ql-drafts",
                             "icons/send-draft.svg",
                             "Drafts & sent",
+                            self.center_stage == CenterStage::Drafts,
                             cx,
-                            |_this, _cx| {},
+                            |this, cx| {
+                                this.open_drafts_stage(cx);
+                            },
                         ))
                         .child(self.sidebar_quick_link(
                             "ql-canvases",
                             "icons/bookmark.svg",
                             "Saved",
+                            false,
                             cx,
                             |this, cx| {
                                 this.toggle_canvas_pane(cx);
@@ -222,6 +223,7 @@ impl SlackApp {
                             "ql-dirs",
                             "icons/directory.svg",
                             "Directories",
+                            false,
                             cx,
                             |this, cx| {
                                 this.toggle_canvas_pane(cx);
@@ -291,14 +293,39 @@ impl SlackApp {
                         })
                         .child(div().h(px(10.0)))
                     })
-                    // Direct Messages
-                    .child(self.section_header(
-                        "sec-dms",
-                        "Direct messages",
-                        self.dms_open,
-                        cx,
-                        |this| this.dms_open = !this.dms_open,
-                    ))
+                    // Direct Messages header + `+` Group DM modal trigger
+                    .child(
+                        div()
+                            .mx_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(self.section_header(
+                                        "sec-dms",
+                                        "Direct messages",
+                                        self.dms_open,
+                                        cx,
+                                        |this| this.dms_open = !this.dms_open,
+                                    )),
+                            )
+                            .child(
+                                icon_btn(
+                                    "sidebar-new-dm-btn",
+                                    "icons/plus.svg",
+                                    24.0,
+                                    13.0,
+                                    5.0,
+                                    t.sidebar_text_muted,
+                                    t.sidebar_hover,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_group_dm_modal(window, cx);
+                                })),
+                            ),
+                    )
                     .children(dm_rows),
             )
     }
@@ -308,6 +335,7 @@ impl SlackApp {
         id: &'static str,
         icon_path: &'static str,
         label: &'static str,
+        active: bool,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut SlackApp, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
@@ -318,15 +346,32 @@ impl SlackApp {
             .px_2p5()
             .h(px(28.0))
             .rounded(px(6.0))
+            .bg(if active {
+                t.sidebar_active
+            } else {
+                rgba(0x00000000).into()
+            })
             .flex()
             .items_center()
             .gap_2()
             .text_size(px(15.0))
-            .text_color(t.sidebar_text)
+            .text_color(if active {
+                t.sidebar_text_active
+            } else {
+                t.sidebar_text
+            })
             .cursor_pointer()
-            .hover(|s| s.bg(t.sidebar_hover))
+            .when(!active, |d| d.hover(|s| s.bg(t.sidebar_hover)))
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-            .child(mono_icon(icon_path, 16.0, t.sidebar_text_muted))
+            .child(mono_icon(
+                icon_path,
+                16.0,
+                if active {
+                    t.sidebar_text_active
+                } else {
+                    t.sidebar_text_muted
+                },
+            ))
             .child(label)
     }
 

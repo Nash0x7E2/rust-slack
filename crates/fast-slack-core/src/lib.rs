@@ -15,4 +15,5 @@ pub use notify::{
     should_notify, text_mentions_user,
 };
 pub use service::{BackendCommand, BackendHandle, BackendUpdate, SlackTokenMode, spawn_backend};
+pub use slack_api_rs::redact_token;
 pub use storage::{CachedWorkspace, OfflineStore, OutboxItem, StorageError};

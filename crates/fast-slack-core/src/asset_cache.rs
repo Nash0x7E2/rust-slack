@@ -1,17 +1,15 @@
-#![allow(dead_code)]
-
 use lru::LruCache;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Default in-memory LRU byte ceiling (16 MiB).
-pub const DEFAULT_MAX_MEM_BYTES: usize = 16 * 1024 * 1024;
+/// Default in-memory LRU byte ceiling (8 MiB — plenty for hundreds of 72px avatars & thumbnails).
+pub const DEFAULT_MAX_MEM_BYTES: usize = 8 * 1024 * 1024;
 
 /// Default on-disk asset cache ceiling (64 MiB).
 pub const DEFAULT_MAX_DISK_BYTES: u64 = 64 * 1024 * 1024;
@@ -49,18 +47,78 @@ enum DiskJob {
     Shutdown,
 }
 
-struct DiskHandle {
-    dir: PathBuf,
-    max_disk_bytes: u64,
+struct DiskWorkerState {
     tx: SyncSender<DiskJob>,
     worker: Option<JoinHandle<()>>,
 }
 
+struct DiskHandle {
+    dir: PathBuf,
+    max_disk_bytes: u64,
+    initial_disk_bytes: u64,
+    mem: Arc<RwLock<MemState>>,
+    state: Mutex<Option<DiskWorkerState>>,
+}
+
+impl DiskHandle {
+    fn try_send(&self, job: DiskJob) -> Result<(), mpsc::TrySendError<DiskJob>> {
+        let mut guard = match self.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let worker = guard.get_or_insert_with(|| self.spawn_worker());
+        worker.tx.try_send(job)
+    }
+
+    fn flush(&self) {
+        let tx = {
+            let guard = match self.state.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.as_ref().map(|w| w.tx.clone())
+        };
+        if let Some(tx) = tx {
+            let (done_tx, done_rx) = mpsc::channel();
+            if tx.send(DiskJob::Flush(done_tx)).is_ok() {
+                let _ = done_rx.recv();
+            }
+        }
+    }
+
+    fn spawn_worker(&self) -> DiskWorkerState {
+        let (tx, rx) = mpsc::sync_channel::<DiskJob>(DISK_QUEUE_CAPACITY);
+        let worker_dir = self.dir.clone();
+        let max_disk_bytes = self.max_disk_bytes;
+        let initial_disk_bytes = self.initial_disk_bytes;
+        let worker_mem = Arc::clone(&self.mem);
+        let worker = std::thread::Builder::new()
+            .name("fast-slack-asset-disk".into())
+            .spawn(move || {
+                run_disk_worker(
+                    worker_dir,
+                    max_disk_bytes,
+                    initial_disk_bytes,
+                    worker_mem,
+                    rx,
+                );
+            })
+            .ok();
+        DiskWorkerState { tx, worker }
+    }
+}
+
 impl Drop for DiskHandle {
     fn drop(&mut self) {
-        let _ = self.tx.send(DiskJob::Shutdown);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        let state = match self.state.lock() {
+            Ok(mut g) => g.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(mut st) = state {
+            let _ = st.tx.send(DiskJob::Shutdown);
+            if let Some(worker) = st.worker.take() {
+                let _ = worker.join();
+            }
         }
     }
 }
@@ -148,27 +206,19 @@ impl BoundedAssetCache {
         }));
 
         let disk = active_disk_dir.map(|dir| {
-            let (tx, rx) = mpsc::sync_channel::<DiskJob>(DISK_QUEUE_CAPACITY);
-            let worker_dir = dir.clone();
-            let worker_mem = Arc::clone(&mem);
-            let worker = std::thread::Builder::new()
-                .name("fast-slack-asset-disk".into())
-                .spawn(move || {
-                    run_disk_worker(
-                        worker_dir,
-                        max_disk_bytes,
-                        initial_disk_bytes,
-                        worker_mem,
-                        rx,
-                    );
-                })
-                .ok();
-            DiskHandle {
+            let handle = DiskHandle {
                 dir,
                 max_disk_bytes,
-                tx,
-                worker,
+                initial_disk_bytes,
+                mem: Arc::clone(&mem),
+                state: Mutex::new(None),
+            };
+            // Only spawn the disk worker at startup if the cache already exceeds its disk cap;
+            // otherwise spawn lazily on the first write/touch so idle sessions save an OS thread.
+            if initial_disk_bytes > max_disk_bytes {
+                let _ = handle.try_send(DiskJob::Flush(mpsc::channel().0));
             }
+            handle
         });
 
         Self {
@@ -263,7 +313,7 @@ impl BoundedAssetCache {
                         Arc::clone(&bytes),
                     );
                 }
-                let _ = disk.tx.try_send(DiskJob::Touch { filename: fname });
+                let _ = disk.try_send(DiskJob::Touch { filename: fname });
                 Some(bytes)
             }
             Err(_) => {
@@ -308,7 +358,7 @@ impl BoundedAssetCache {
                 generation,
                 bytes: data,
             };
-            if disk.tx.try_send(job).is_err() {
+            if disk.try_send(job).is_err() {
                 // Queue saturated or worker unavailable: roll back optimistic in-flight entry
                 // so the UI thread never blocks and state remains consistent.
                 let mut state = match self.mem.write() {
@@ -349,7 +399,7 @@ impl BoundedAssetCache {
             }
         }
         if let (Some(disk), Some(fname)) = (&self.disk, fname) {
-            let _ = disk.tx.try_send(DiskJob::Remove { filename: fname });
+            let _ = disk.try_send(DiskJob::Remove { filename: fname });
         }
         removed
     }
@@ -367,10 +417,7 @@ impl BoundedAssetCache {
     /// Wait until all queued asynchronous disk writes and evictions have completed.
     pub fn flush_disk(&self) {
         if let Some(disk) = &self.disk {
-            let (done_tx, done_rx) = mpsc::channel();
-            if disk.tx.send(DiskJob::Flush(done_tx)).is_ok() {
-                let _ = done_rx.recv();
-            }
+            disk.flush();
         }
     }
 
@@ -721,20 +768,20 @@ mod tests {
     }
 
     #[test]
-    fn default_16_mib_ram_cap_is_never_exceeded() {
+    fn default_8_mib_ram_cap_is_never_exceeded() {
         let cache = BoundedAssetCache::new_memory_only(DEFAULT_MAX_MEM_BYTES);
-        // Insert 20 x 1 MiB blobs (20 MiB total) into a 16 MiB cap.
-        for i in 0..20u8 {
+        // Insert 12 x 1 MiB blobs (12 MiB total) into an 8 MiB cap.
+        for i in 0..12u8 {
             cache.put(format!("remote/thumb/{i}"), vec![i; 1024 * 1024]);
             assert!(cache.stats().mem_bytes <= DEFAULT_MAX_MEM_BYTES);
         }
         assert_eq!(cache.stats().mem_bytes, DEFAULT_MAX_MEM_BYTES);
-        assert_eq!(cache.stats().mem_entries, 16);
-        // Oldest 4 were evicted, newest 16 remain.
+        assert_eq!(cache.stats().mem_entries, 8);
+        // Oldest 4 were evicted, newest 8 remain.
         assert!(!cache.contains("remote/thumb/0"));
         assert!(!cache.contains("remote/thumb/3"));
         assert!(cache.contains("remote/thumb/4"));
-        assert!(cache.contains("remote/thumb/19"));
+        assert!(cache.contains("remote/thumb/11"));
     }
 
     #[test]

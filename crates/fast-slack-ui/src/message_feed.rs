@@ -4,7 +4,7 @@ use crate::channel_details::ChannelDetailsTab;
 use crate::components::{icon_btn, mono_icon, user_avatar};
 use crate::context_menu::format_reaction_tooltip;
 use crate::markdown::{MrkdwnContext, render_slack_markdown};
-use crate::media_viewer::render_inline_image_card;
+use crate::media_viewer::{format_file_size, render_inline_image_card};
 use crate::theme::SlackTheme;
 use crate::unfurl::{render_block_cards, render_unfurls};
 use fast_slack_core::{
@@ -875,12 +875,7 @@ impl SlackApp {
                                         .into_any_element();
                                     }
                                     let url_opt = f.url.clone();
-                                    let kb = (f.size as f64 / 1024.0).max(0.1);
-                                    let size_label = if kb >= 1024.0 {
-                                        format!("{:.1} MB", kb / 1024.0)
-                                    } else {
-                                        format!("{kb:.0} KB")
-                                    };
+                                    let size_label = format_file_size(f.size);
                                     div()
                                         .id(SharedString::from(format!("file-card-{}", f.id)))
                                         .max_w(px(360.0))

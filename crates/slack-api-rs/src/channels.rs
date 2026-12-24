@@ -125,7 +125,6 @@ pub enum ChannelLifecycleEvent {
 
 /// Parse `channel_archive`, `member_joined_channel`, and `member_left_channel`
 /// from a raw Slack Events API `event` JSON object.
-#[allow(dead_code)]
 pub fn parse_channel_lifecycle_event(event: &Value) -> Option<ChannelLifecycleEvent> {
     let ev_type = event.get("type")?.as_str()?;
     let channel_id = event
@@ -180,7 +179,6 @@ pub fn parse_channel_lifecycle_event(event: &Value) -> Option<ChannelLifecycleEv
 
 impl SlackApiClient {
     /// Fetch full metadata for a conversation (`GET /api/conversations.info`).
-    #[allow(dead_code)]
     pub async fn conversation_info(&self, channel: &str) -> Result<SlackConversation> {
         let query = vec![
             ("channel", channel.to_string()),
@@ -199,7 +197,6 @@ impl SlackApiClient {
 
     /// Fetch member user IDs in a conversation (`GET /api/conversations.members`),
     /// paginated up to `limit.clamp(1, 500)`.
-    #[allow(dead_code)]
     pub async fn conversation_members(&self, channel: &str, limit: u32) -> Result<Vec<String>> {
         let max_total = (limit as usize).clamp(1, MAX_CONVERSATION_MEMBERS);
         let mut all = Vec::with_capacity(max_total.min(200));
@@ -243,7 +240,6 @@ impl SlackApiClient {
     }
 
     /// Invite one or more users to a channel (`POST /api/conversations.invite`).
-    #[allow(dead_code)]
     pub async fn invite_to_conversation(
         &self,
         channel: &str,
@@ -269,7 +265,6 @@ impl SlackApiClient {
     }
 
     /// Leave a channel (`POST /api/conversations.leave`).
-    #[allow(dead_code)]
     pub async fn leave_conversation(&self, channel: &str) -> Result<()> {
         let body = json!({ "channel": channel });
         let resp: SlackOkResponse = self
@@ -285,7 +280,6 @@ impl SlackApiClient {
     }
 
     /// Update a channel's topic (`POST /api/conversations.setTopic`).
-    #[allow(dead_code)]
     pub async fn set_conversation_topic(&self, channel: &str, topic: &str) -> Result<()> {
         let body = json!({
             "channel": channel,
@@ -304,7 +298,6 @@ impl SlackApiClient {
     }
 
     /// Update a channel's purpose/description (`POST /api/conversations.setPurpose`).
-    #[allow(dead_code)]
     pub async fn set_conversation_purpose(&self, channel: &str, purpose: &str) -> Result<()> {
         let body = json!({
             "channel": channel,
@@ -327,7 +320,6 @@ impl SlackApiClient {
     }
 
     /// Open or resume a 1:1 or multi-user Group DM (`POST /api/conversations.open`).
-    #[allow(dead_code)]
     pub async fn open_group_dm(&self, user_ids: &[String]) -> Result<SlackConversation> {
         if user_ids.is_empty() {
             bail!("conversations.open requires at least one user_id");
@@ -351,7 +343,6 @@ impl SlackApiClient {
 
     /// Post a message or thread reply with optional `"Also send to #channel"` broadcast
     /// (`POST /api/chat.postMessage`).
-    #[allow(dead_code)]
     pub async fn post_message_with_broadcast(
         &self,
         channel: &str,
@@ -382,7 +373,6 @@ impl SlackApiClient {
     }
 
     /// Pin a message to a channel (`POST /api/pins.add`).
-    #[allow(dead_code)]
     pub async fn add_pin(&self, channel: &str, timestamp: &str) -> Result<()> {
         let body = json!({
             "channel": channel,
@@ -401,7 +391,6 @@ impl SlackApiClient {
     }
 
     /// Remove a pin from a message (`POST /api/pins.remove`).
-    #[allow(dead_code)]
     pub async fn remove_pin(&self, channel: &str, timestamp: &str) -> Result<()> {
         let body = json!({
             "channel": channel,
@@ -420,7 +409,6 @@ impl SlackApiClient {
     }
 
     /// List pinned items in a channel (`GET /api/pins.list`).
-    #[allow(dead_code)]
     pub async fn list_pins(&self, channel: &str) -> Result<Vec<SlackPinItem>> {
         let query = vec![("channel", channel.to_string())];
         let resp: PinsListResponse = self.get_json("pins.list", &query).await?;
@@ -434,7 +422,6 @@ impl SlackApiClient {
     }
 
     /// Fetch a permanent link for a specific message (`GET /api/chat.getPermalink`).
-    #[allow(dead_code)]
     pub async fn get_permalink(&self, channel: &str, message_ts: &str) -> Result<String> {
         let query = vec![
             ("channel", channel.to_string()),
@@ -451,7 +438,6 @@ impl SlackApiClient {
     }
 
     /// Schedule a message for future delivery (`POST /api/chat.scheduleMessage`).
-    #[allow(dead_code)]
     pub async fn schedule_message(
         &self,
         channel: &str,
@@ -499,7 +485,6 @@ impl SlackApiClient {
 
     /// List pending scheduled messages across the workspace or for one channel
     /// (`POST /api/chat.scheduledMessages.list`).
-    #[allow(dead_code)]
     pub async fn list_scheduled_messages(
         &self,
         channel: Option<&str>,
@@ -542,7 +527,6 @@ impl SlackApiClient {
     }
 
     /// Cancel a pending scheduled message (`POST /api/chat.deleteScheduledMessage`).
-    #[allow(dead_code)]
     pub async fn delete_scheduled_message(
         &self,
         channel: &str,

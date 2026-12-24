@@ -9,7 +9,7 @@ fn dynamic_assets() -> &'static BoundedAssetCache {
 }
 
 /// Register a downloaded remote avatar, image thumbnail, or custom workspace emoji
-/// into the bounded 16 MiB RAM LRU + 64 MiB disk cache.
+/// into the bounded 8 MiB RAM LRU + 64 MiB disk cache.
 pub fn register_dynamic_asset(key: String, bytes: Vec<u8>) {
     dynamic_assets().put(key, bytes);
 }

@@ -4,19 +4,7 @@ use crate::theme::SlackTheme;
 use fast_slack_core::{BlockCard, MessageUnfurl};
 use gpui::{AnyElement, FontWeight, Hsla, ObjectFit, SharedString, div, img, prelude::*, px, rgb};
 
-/// Deterministic `remote/unfurl/...` dynamic asset key for caching external unfurl and Block Kit
-/// thumbnails without adding hash crate dependencies.
-pub fn unfurl_asset_key(url: &str) -> String {
-    if url.starts_with("remote/") {
-        return url.to_string();
-    }
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in url.as_bytes() {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("remote/unfurl/{hash:016x}")
-}
+pub use fast_slack_core::unfurl_asset_key;
 
 /// Resolve a Slack attachment `color` string (`"good"`, `"warning"`, `"danger"`, `"#36a64f"`,
 /// `"1D9BD1"`, `"#abc"`) into a themed GPUI [`Hsla`] accent bar color.

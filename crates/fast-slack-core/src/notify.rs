@@ -1,8 +1,6 @@
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use tracing::debug;
 
@@ -125,7 +123,7 @@ pub struct DesktopNotifier {
     min_interval: Duration,
     last_sent: Arc<Mutex<HashMap<String, Instant>>>,
     last_badge: Arc<AtomicU32>,
-    tx: Option<mpsc::SyncSender<NotifyJob>>,
+    tx: Arc<OnceLock<mpsc::SyncSender<NotifyJob>>>,
     dry_run: bool,
 }
 
@@ -136,30 +134,19 @@ impl Default for DesktopNotifier {
 }
 
 impl DesktopNotifier {
-    /// Create a live notifier backed by a single detached background worker thread.
+    /// Create a live notifier whose background worker thread spawns lazily on the first notification.
     pub fn new() -> Self {
         Self::with_debounce(DEFAULT_DEBOUNCE)
     }
 
     /// Create a live notifier with a custom per-channel debounce interval.
     pub fn with_debounce(min_interval: Duration) -> Self {
-        let (tx, rx) = mpsc::sync_channel::<NotifyJob>(WORKER_QUEUE_CAP);
-        let _ = std::thread::Builder::new()
-            .name("fast-slack-notify".into())
-            .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    match job {
-                        NotifyJob::Osascript(script) => run_osascript(&script),
-                    }
-                }
-            });
-
         Self {
             muted: Arc::new(AtomicBool::new(false)),
             min_interval,
             last_sent: Arc::new(Mutex::new(HashMap::new())),
             last_badge: Arc::new(AtomicU32::new(0)),
-            tx: Some(tx),
+            tx: Arc::new(OnceLock::new()),
             dry_run: false,
         }
     }
@@ -172,9 +159,25 @@ impl DesktopNotifier {
             min_interval,
             last_sent: Arc::new(Mutex::new(HashMap::new())),
             last_badge: Arc::new(AtomicU32::new(0)),
-            tx: None,
+            tx: Arc::new(OnceLock::new()),
             dry_run: true,
         }
+    }
+
+    fn worker_tx(&self) -> &mpsc::SyncSender<NotifyJob> {
+        self.tx.get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<NotifyJob>(WORKER_QUEUE_CAP);
+            let _ = std::thread::Builder::new()
+                .name("fast-slack-notify".into())
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        match job {
+                            NotifyJob::Osascript(script) => run_osascript(&script),
+                        }
+                    }
+                });
+            tx
+        })
     }
 
     pub fn is_muted(&self) -> bool {
@@ -221,9 +224,7 @@ impl DesktopNotifier {
             return true;
         }
 
-        if let Some(tx) = &self.tx {
-            let _ = tx.try_send(NotifyJob::Osascript(script));
-        }
+        let _ = self.worker_tx().try_send(NotifyJob::Osascript(script));
         true
     }
 

@@ -43,7 +43,7 @@ impl fmt::Debug for SlackCredentials {
     }
 }
 
-fn redact_token(tok: &str) -> String {
+pub fn redact_token(tok: &str) -> String {
     let prefix: String = tok.chars().take(5).collect();
     if prefix.is_empty() {
         "[REDACTED]".into()

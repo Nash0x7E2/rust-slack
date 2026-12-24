@@ -125,10 +125,11 @@ impl SlackApiClient {
         if self.creds.trace_wire {
             let preview_end = body.floor_char_boundary(800);
             let suffix = if preview_end < body.len() { "...(truncated)" } else { "" };
+            let safe_preview = redact_wire_secrets(&body[..preview_end]);
             info!(
                 endpoint = %method,
                 status = %status,
-                body = %format!("{}{suffix}", &body[..preview_end]),
+                body = %format!("{safe_preview}{suffix}"),
                 "[SLACK WIRE HTTP <-]"
             );
         }
@@ -396,15 +397,53 @@ impl SlackApiClient {
 
     /// Download raw bytes (used for caching remote user avatars and custom emoji images).
     pub async fn download_bytes(&self, url: &str, send_auth: bool) -> Result<Vec<u8>> {
+        self.download_bytes_bounded(url, send_auth, crate::files::DEFAULT_MAX_THUMB_BYTES)
+            .await
+    }
+
+    /// Download raw bytes with a hard byte ceiling enforced both on `Content-Length` and
+    /// incrementally while streaming chunks so oversized responses cannot spike memory.
+    pub async fn download_bytes_bounded(
+        &self,
+        url: &str,
+        send_auth: bool,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>> {
+        let cap = if max_bytes == 0 {
+            crate::files::DEFAULT_MAX_THUMB_BYTES
+        } else {
+            max_bytes
+        };
         let mut req = self.http.get(url);
         if send_auth {
             req = req.bearer_auth(&self.creds.api_token);
         }
-        let resp = req.send().await.with_context(|| format!("GET {url}"))?;
-        if !resp.status().is_success() {
-            bail!("GET {url} failed with {}", resp.status());
+        let mut resp = req.send().await.with_context(|| format!("GET {url}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("GET {url} failed with HTTP {status}");
         }
-        Ok(resp.bytes().await?.to_vec())
+        if let Some(content_len) = resp.content_length()
+            && content_len > cap as u64
+        {
+            bail!("download rejected: Content-Length {content_len} exceeds {cap} byte limit");
+        }
+        let initial_cap = resp
+            .content_length()
+            .map(|n| (n as usize).min(cap))
+            .unwrap_or(0);
+        let mut buf = Vec::with_capacity(initial_cap);
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .with_context(|| format!("read response stream {url}"))?
+        {
+            if buf.len().saturating_add(chunk.len()) > cap {
+                bail!("download rejected: streamed body exceeds {cap} byte limit");
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(buf)
     }
 
     /// Fetch replies for a thread parent `ts` (excluding the parent message itself).
@@ -603,9 +642,10 @@ impl SlackApiClient {
                             match frame {
                                 Ok(WsMessage::Text(txt)) => {
                                     if client.creds.trace_wire {
-                                        info!(raw = %txt, "[SLACK WIRE WSS <-]");
+                                        let safe_txt = redact_wire_secrets(&txt);
+                                        info!(raw = %safe_txt, "[SLACK WIRE WSS <-]");
                                     } else {
-                                        debug!(raw = %txt, "Slack WSS frame");
+                                        debug!(len = txt.len(), "Slack WSS frame");
                                     }
 
                                     match serde_json::from_str::<SocketEnvelope>(&txt) {
@@ -726,6 +766,37 @@ impl EventDeduper {
     }
 }
 
+/// Scrub Slack tokens (`xapp-`, `xoxp-`, `xoxb-`) and Socket Mode `ticket=` query parameters
+/// before logging `--trace-wire` payloads so secrets never appear in terminal logs.
+pub(crate) fn redact_wire_secrets(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let next_secret = ["xapp-", "xoxp-", "xoxb-", "ticket="]
+            .iter()
+            .filter_map(|needle| rest.find(needle).map(|pos| (pos, *needle)))
+            .min_by_key(|(pos, _)| *pos);
+
+        let Some((pos, needle)) = next_secret else {
+            out.push_str(rest);
+            break;
+        };
+
+        out.push_str(&rest[..pos]);
+        out.push_str(needle);
+        out.push_str("[REDACTED]");
+
+        let after_prefix = &rest[pos + needle.len()..];
+        let secret_len = after_prefix
+            .find(|c: char| {
+                !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            })
+            .unwrap_or(after_prefix.len());
+        rest = &after_prefix[secret_len..];
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -739,5 +810,19 @@ mod tests {
         assert!(d.insert("Ev3".into()));
         // Ev1 was evicted when Ev3 entered
         assert!(d.insert("Ev1".into()));
+    }
+
+    #[test]
+    fn redact_wire_secrets_masks_tokens_and_wss_tickets() {
+        let sample = r#"{"ok":true,"url":"wss://wss-primary.slack.com/link/?ticket=abc123-SECRET_456&app_id=A01","t":"xoxp-111-222-secret","a":"xapp-1-A01-secret","b":"xoxb-999-secret"}"#;
+        let scrubbed = redact_wire_secrets(sample);
+        assert!(!scrubbed.contains("abc123-SECRET_456"));
+        assert!(!scrubbed.contains("111-222-secret"));
+        assert!(!scrubbed.contains("1-A01-secret"));
+        assert!(!scrubbed.contains("999-secret"));
+        assert!(scrubbed.contains("ticket=[REDACTED]&app_id=A01"));
+        assert!(scrubbed.contains("xoxp-[REDACTED]"));
+        assert!(scrubbed.contains("xapp-[REDACTED]"));
+        assert!(scrubbed.contains("xoxb-[REDACTED]"));
     }
 }

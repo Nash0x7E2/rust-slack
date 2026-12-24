@@ -150,6 +150,7 @@ pub enum BackendCommand {
         account: WorkspaceAccount,
         app_token: String,
         api_token: String,
+        secondary_api_token: Option<String>,
     },
     RemoveWorkspace {
         workspace_id: String,
@@ -377,6 +378,7 @@ impl fmt::Debug for BackendCommand {
                 .field("account", account)
                 .field("app_token", &"[REDACTED]")
                 .field("api_token", &"[REDACTED]")
+                .field("secondary_api_token", &"[REDACTED]")
                 .finish(),
             Self::RemoveWorkspace { workspace_id } => f
                 .debug_struct("RemoveWorkspace")
@@ -681,8 +683,8 @@ impl BoundedKeySet {
     }
 }
 
-/// Spawn a dedicated multi-threaded Tokio runtime running the Slack Web API & Socket Mode
-/// client, keeping the GPUI main thread 100% non-blocking.
+/// Spawn a dedicated single-threaded Tokio runtime running the Slack Web API & Socket Mode
+/// client, keeping the GPUI main thread 100% non-blocking with minimal thread/RAM overhead.
 pub fn spawn_backend(mode: SlackTokenMode, trace_wire: bool) -> BackendHandle {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<BackendCommand>();
@@ -692,8 +694,7 @@ pub fn spawn_backend(mode: SlackTokenMode, trace_wire: bool) -> BackendHandle {
     std::thread::Builder::new()
         .name("fast-slack-backend".into())
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+            let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("build tokio runtime");
@@ -985,11 +986,13 @@ async fn run_slack_session(
                     if *pres_shutdown.borrow() {
                         break;
                     }
-                    if let Ok(online) = pres_client.get_user_presence(&uid).await {
+                    // `UserProfile::from_slack` initializes `online: true`; only emit when away
+                    // so startup does not trigger redundant UI repaints.
+                    if let Ok(false) = pres_client.get_user_presence(&uid).await {
                         let _ = pres_tx
                             .send(BackendUpdate::PresenceChanged {
                                 user_id: uid,
-                                online,
+                                online: false,
                             })
                             .await;
                     }
@@ -1013,6 +1016,7 @@ async fn run_slack_session(
     if let Some(Err(e)) = ctx.with_store(|s| s.upsert_users(&workspace_id, users_cache.values())) {
         warn!(error = %e, "failed to persist users to SQLite");
     }
+    let mut users_cache = Arc::new(users_cache);
 
     // 7. Custom emojis fetch (background, cancellable).
     {
@@ -1154,7 +1158,7 @@ async fn run_slack_session(
 
             let _ = update_tx
                 .send(BackendUpdate::SyncedState {
-                    users: users_cache.clone(),
+                    users: (*users_cache).clone(),
                     channels,
                 })
                 .await;
@@ -1257,7 +1261,7 @@ async fn run_slack_session(
                         latest_ts_by_channel.insert(channel_id, ts);
                     }
                     SessionInternalEvent::PresencePolled { user_id, online } => {
-                        if let Some(u) = users_cache.get_mut(&user_id) {
+                        if let Some(u) = Arc::make_mut(&mut users_cache).get_mut(&user_id) {
                             u.online = online;
                         }
                     }
@@ -1266,7 +1270,7 @@ async fn run_slack_session(
                         update_dock_badge(&ctx.notifier, &channel_meta);
                     }
                     SessionInternalEvent::UserStatusChanged { user_id, status_text, status_emoji } => {
-                        if let Some(u) = users_cache.get_mut(&user_id) {
+                        if let Some(u) = Arc::make_mut(&mut users_cache).get_mut(&user_id) {
                             u.status_text = status_text;
                             u.status_emoji = status_emoji;
                             let snapshot = u.clone();
@@ -1308,9 +1312,17 @@ async fn run_slack_session(
                         account,
                         app_token,
                         api_token,
+                        secondary_api_token,
                     } => {
-                        match handle_add_workspace(ctx, account, app_token, api_token, update_tx)
-                            .await
+                        match handle_add_workspace(
+                            ctx,
+                            account,
+                            app_token,
+                            api_token,
+                            secondary_api_token,
+                            update_tx,
+                        )
+                        .await
                         {
                             Ok(new_ws_id) => {
                                 cleanup_session(&client, &session_shutdown_tx, &ws_fwd_handle);
@@ -3017,9 +3029,17 @@ async fn run_offline_session(
                         account,
                         app_token,
                         api_token,
+                        secondary_api_token,
                     } => {
-                        match handle_add_workspace(ctx, account, app_token, api_token, update_tx)
-                            .await
+                        match handle_add_workspace(
+                            ctx,
+                            account,
+                            app_token,
+                            api_token,
+                            secondary_api_token,
+                            update_tx,
+                        )
+                        .await
                         {
                             Ok(new_ws_id) => {
                                 return Some(SessionTarget::Workspace {
@@ -3127,8 +3147,18 @@ async fn wait_for_auth_or_session_change(
                 account,
                 app_token,
                 api_token,
+                secondary_api_token,
             } => {
-                match handle_add_workspace(ctx, account, app_token, api_token, update_tx).await {
+                match handle_add_workspace(
+                    ctx,
+                    account,
+                    app_token,
+                    api_token,
+                    secondary_api_token,
+                    update_tx,
+                )
+                .await
+                {
                     Ok(new_ws_id) => {
                         return Some(SessionTarget::Workspace {
                             workspace_id: new_ws_id,
@@ -3307,10 +3337,14 @@ async fn handle_add_workspace(
     account: WorkspaceAccount,
     app_token: String,
     api_token: String,
+    secondary_api_token: Option<String>,
     update_tx: &async_channel::Sender<BackendUpdate>,
 ) -> Result<String, String> {
     let app_token = app_token.trim().to_string();
     let api_token = api_token.trim().to_string();
+    let secondary_api_token = secondary_api_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let is_bot = api_token.starts_with("xoxb-");
 
     let verified = verify_credentials(&app_token, &api_token, is_bot)
@@ -3355,7 +3389,7 @@ async fn handle_add_workspace(
         .load_stored_credentials(&team_id)
         .ok()
         .flatten();
-    let stored = merge_stored_credentials(existing, app_token, api_token)
+    let stored = merge_stored_credentials(existing, app_token, api_token, secondary_api_token)
         .map_err(|e| format!("Invalid workspace credentials: {e}"))?;
 
     let accounts = ws_store
@@ -3383,13 +3417,16 @@ fn merge_stored_credentials(
     existing: Option<StoredCredentials>,
     app_token: String,
     api_token: String,
+    secondary_api_token: Option<String>,
 ) -> Result<StoredCredentials, crate::keychain::KeychainError> {
     let mut user_token = existing.as_ref().and_then(|e| e.user_token.clone());
     let mut bot_token = existing.as_ref().and_then(|e| e.bot_token.clone());
-    if api_token.starts_with("xoxp-") {
-        user_token = Some(api_token);
-    } else if api_token.starts_with("xoxb-") {
-        bot_token = Some(api_token);
+    for tok in std::iter::once(api_token).chain(secondary_api_token) {
+        if tok.starts_with("xoxp-") {
+            user_token = Some(tok);
+        } else if tok.starts_with("xoxb-") {
+            bot_token = Some(tok);
+        }
     }
     StoredCredentials::new(app_token, user_token, bot_token)
 }
@@ -3475,6 +3512,11 @@ fn spawn_oauth_login(
                         .await;
                     return;
                 };
+                let secondary_api_token = if is_bot {
+                    oauth.user_token.filter(|s| !s.is_empty())
+                } else {
+                    oauth.bot_token.filter(|s| !s.is_empty())
+                };
                 let account = WorkspaceAccount {
                     team_id: oauth.team_id,
                     team_name: oauth.team_name,
@@ -3491,6 +3533,7 @@ fn spawn_oauth_login(
                     account,
                     app_token,
                     api_token,
+                    secondary_api_token,
                 });
             }
             Err(e) => {
@@ -3560,7 +3603,7 @@ fn spawn_flush_outbox(
     workspace_id: String,
     current_user_id: String,
     self_bot_id: Option<String>,
-    users_cache: HashMap<String, UserProfile>,
+    users_cache: Arc<HashMap<String, UserProfile>>,
     requested_media: Arc<Mutex<BoundedKeySet>>,
     shutdown: watch::Receiver<bool>,
 ) {
@@ -3678,7 +3721,7 @@ fn collect_media_jobs(messages: &[SlackMessage]) -> Vec<(String, String, bool)> 
                 && let (Some(url), Some(key)) = (&att.thumb_url, &att.thumb_asset_key)
                 && (url.starts_with("https://") || url.starts_with("http://"))
             {
-                jobs.push((key.clone(), url.clone(), true));
+                jobs.push((key.clone(), url.clone(), is_slack_private_host(url)));
             }
         }
         for unfurl in &msg.unfurls {
@@ -3749,18 +3792,9 @@ fn spawn_media_asset_downloads(
                     .download_private_thumb(&url, DEFAULT_MAX_THUMB_BYTES)
                     .await
             } else {
-                match client.download_bytes(&url, false).await {
-                    Ok(bytes) if bytes.len() <= DEFAULT_MAX_THUMB_BYTES => Ok(bytes),
-                    Ok(bytes) => {
-                        debug!(
-                            key = %key,
-                            size = bytes.len(),
-                            "skipping oversized external unfurl image"
-                        );
-                        continue;
-                    }
-                    Err(e) => Err(e),
-                }
+                client
+                    .download_bytes_bounded(&url, false, DEFAULT_MAX_THUMB_BYTES)
+                    .await
             };
             match downloaded {
                 Ok(bytes) if !bytes.is_empty() => {
@@ -3778,10 +3812,10 @@ fn spawn_media_asset_downloads(
 }
 
 fn is_slack_private_host(url: &str) -> bool {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or("");
+    // Only send Bearer tokens over HTTPS to verified Slack hostnames (never plaintext HTTP).
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     let host = host_port.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -3974,6 +4008,7 @@ mod tests {
             },
             app_token: "xapp-1-SUPER-SECRET-APP".into(),
             api_token: "xoxp-SUPER-SECRET-USER".into(),
+            secondary_api_token: Some("xoxb-SUPER-SECRET-BOT".into()),
         };
         let add_dbg = format!("{add_cmd:?}");
         assert!(!add_dbg.contains("SUPER-SECRET"));
@@ -3996,6 +4031,7 @@ mod tests {
             "https://files.slack.com/files-tmb/T01-F01/img_360.png"
         ));
         assert!(is_slack_private_host("https://workspace.slack.com/files/F01"));
+        assert!(!is_slack_private_host("http://files.slack.com/insecure.png"));
         assert!(!is_slack_private_host("https://github.com/avatar.png"));
         assert!(!is_slack_private_host("https://evil-slack.com/img.png"));
         assert!(!is_slack_private_host("https://slack.com.evil.org/img.png"));
@@ -4025,6 +4061,7 @@ mod tests {
             Some(existing),
             "xapp-1-new".into(),
             "xoxp-new-user".into(),
+            None,
         )
         .expect("merged");
         assert_eq!(merged.app_token, "xapp-1-new");

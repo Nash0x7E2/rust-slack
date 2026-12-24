@@ -354,13 +354,13 @@ pub fn render_media_lightbox(
                                     .text_color(rgb(0xFFFFFF))
                                     .cursor_pointer()
                                     .on_click(move |_, _, _| {
-                                        if let Ok(Some(bytes)) = SlackAssets.load(&save_asset_key) {
-                                            let owned = bytes.into_owned();
-                                            let suggested = save_title.clone();
-                                            std::thread::spawn(move || {
-                                                let _ = save_file_dialog(&suggested, &owned);
-                                            });
-                                        }
+                                        let key = save_asset_key.clone();
+                                        let suggested = save_title.clone();
+                                        std::thread::spawn(move || {
+                                            if let Ok(Some(bytes)) = SlackAssets.load(&key) {
+                                                let _ = save_file_dialog(&suggested, &bytes);
+                                            }
+                                        });
                                     })
                                     .child("Save As…"),
                             )

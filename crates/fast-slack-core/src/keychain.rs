@@ -1,6 +1,6 @@
 use crate::model::WorkspaceAccount;
 use serde::{Deserialize, Serialize};
-use slack_api_rs::{SlackCredentials, SlackTokenMode};
+use slack_api_rs::{SlackCredentials, SlackTokenMode, redact_token};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -9,20 +9,16 @@ use std::sync::Mutex;
 use tracing::debug;
 
 /// macOS Keychain generic-password service identifier for Rust Slack credentials.
-#[allow(dead_code)]
 pub const KEYCHAIN_SERVICE: &str = "com.fast-slack.credentials";
 
 /// Prefix for per-workspace macOS Keychain account keys (`"workspace:<team_id>"`).
-#[allow(dead_code)]
 pub const KEYCHAIN_ACCOUNT_PREFIX: &str = "workspace:";
 
 /// Path to the built-in macOS Keychain CLI tool.
-#[allow(dead_code)]
 pub const SECURITY_BIN: &str = "/usr/bin/security";
 
 /// Errors returned by macOS Keychain or [`WorkspaceStore`] operations.
 /// Never embeds raw token values.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeychainError {
     InvalidInput(String),
@@ -46,7 +42,6 @@ impl std::error::Error for KeychainError {}
 
 /// Secret token bundle stored inside macOS Keychain as JSON under
 /// service `"com.fast-slack.credentials"` and account `"workspace:<team_id>"`.
-#[allow(dead_code)]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCredentials {
     pub app_token: String,
@@ -58,7 +53,6 @@ pub struct StoredCredentials {
 
 impl StoredCredentials {
     /// Construct and validate a credential bundle before saving to macOS Keychain.
-    #[allow(dead_code)]
     pub fn new(
         app_token: impl Into<String>,
         user_token: Option<String>,
@@ -108,19 +102,16 @@ impl StoredCredentials {
     }
 
     /// Serialize into the compact JSON payload stored inside Keychain.
-    #[allow(dead_code)]
     pub fn to_secret_json(&self) -> Result<String, KeychainError> {
         serde_json::to_string(self).map_err(|e| KeychainError::Serialization(e.to_string()))
     }
 
     /// Parse from the JSON payload returned by Keychain.
-    #[allow(dead_code)]
     pub fn from_secret_json(raw: &str) -> Result<Self, KeychainError> {
         serde_json::from_str(raw.trim()).map_err(|e| KeychainError::Serialization(e.to_string()))
     }
 
     /// Resolve a runnable [`SlackCredentials`] according to `mode`.
-    #[allow(dead_code)]
     pub fn to_slack_credentials(
         &self,
         mode: SlackTokenMode,
@@ -182,7 +173,6 @@ impl fmt::Debug for StoredCredentials {
 }
 
 /// Format the Keychain account identifier for a Slack workspace (`"workspace:<team_id>"`).
-#[allow(dead_code)]
 pub fn keychain_account_name(team_id: &str) -> Result<String, KeychainError> {
     let trimmed = team_id.trim();
     if trimmed.is_empty() {
@@ -195,7 +185,6 @@ pub fn keychain_account_name(team_id: &str) -> Result<String, KeychainError> {
 
 /// Pure specification of a `/usr/bin/security` CLI invocation for testability without mutating
 /// the host macOS Keychain during unit tests.
-#[allow(dead_code)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecurityCommandSpec {
     pub program: String,
@@ -226,7 +215,6 @@ impl fmt::Debug for SecurityCommandSpec {
 }
 
 /// Build the `/usr/bin/security add-generic-password -U` command specification.
-#[allow(dead_code)]
 pub fn build_add_keychain_command(
     service: &str,
     account: &str,
@@ -248,7 +236,6 @@ pub fn build_add_keychain_command(
 }
 
 /// Build the `/usr/bin/security find-generic-password -w` command specification.
-#[allow(dead_code)]
 pub fn build_find_keychain_command(service: &str, account: &str) -> SecurityCommandSpec {
     SecurityCommandSpec {
         program: SECURITY_BIN.to_string(),
@@ -264,7 +251,6 @@ pub fn build_find_keychain_command(service: &str, account: &str) -> SecurityComm
 }
 
 /// Build the `/usr/bin/security delete-generic-password` command specification.
-#[allow(dead_code)]
 pub fn build_delete_keychain_command(service: &str, account: &str) -> SecurityCommandSpec {
     SecurityCommandSpec {
         program: SECURITY_BIN.to_string(),
@@ -280,7 +266,6 @@ pub fn build_delete_keychain_command(service: &str, account: &str) -> SecurityCo
 
 /// Abstract secret storage backend so [`WorkspaceStore`] can use macOS Keychain in production
 /// and an in-memory backend in unit tests without touching the user's Keychain.
-#[allow(dead_code)]
 pub trait CredentialBackend: Send + Sync {
     fn save(&self, team_id: &str, creds: &StoredCredentials) -> Result<(), KeychainError>;
     fn load(&self, team_id: &str) -> Result<Option<StoredCredentials>, KeychainError>;
@@ -288,7 +273,6 @@ pub trait CredentialBackend: Send + Sync {
 }
 
 /// Production macOS Keychain backend powered by `/usr/bin/security`.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct MacOsKeychainBackend {
     pub service: String,
@@ -380,14 +364,12 @@ impl CredentialBackend for MacOsKeychainBackend {
 }
 
 /// In-memory credential backend for deterministic testing without touching macOS Keychain.
-#[allow(dead_code)]
 #[derive(Default)]
 pub struct MemoryKeychainBackend {
     entries: Mutex<HashMap<String, StoredCredentials>>,
 }
 
 impl MemoryKeychainBackend {
-    #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -426,7 +408,6 @@ impl CredentialBackend for MemoryKeychainBackend {
 
 /// Return the default macOS Application Support path for non-secret workspace metadata:
 /// `~/Library/Application Support/fast_slack/workspaces.json`.
-#[allow(dead_code)]
 pub fn default_workspaces_path() -> Result<PathBuf, KeychainError> {
     let home = std::env::var_os("HOME").ok_or_else(|| {
         KeychainError::Io("HOME environment variable is not set".into())
@@ -439,7 +420,6 @@ pub fn default_workspaces_path() -> Result<PathBuf, KeychainError> {
 }
 
 /// Convenience helper: save a workspace's tokens to the macOS Keychain.
-#[allow(dead_code)]
 pub fn save_credentials_to_keychain(
     team_id: &str,
     creds: &StoredCredentials,
@@ -448,7 +428,6 @@ pub fn save_credentials_to_keychain(
 }
 
 /// Convenience helper: read a workspace's tokens from the macOS Keychain.
-#[allow(dead_code)]
 pub fn load_credentials_from_keychain(
     team_id: &str,
 ) -> Result<Option<StoredCredentials>, KeychainError> {
@@ -456,7 +435,6 @@ pub fn load_credentials_from_keychain(
 }
 
 /// Convenience helper: delete a workspace's tokens from the macOS Keychain.
-#[allow(dead_code)]
 pub fn delete_credentials_from_keychain(team_id: &str) -> Result<(), KeychainError> {
     MacOsKeychainBackend::default().delete(team_id)
 }
@@ -465,7 +443,6 @@ pub fn delete_credentials_from_keychain(team_id: &str) -> Result<(), KeychainErr
 ///
 /// Persists strictly non-secret `Vec<WorkspaceAccount>` records in `workspaces.json` and stores
 /// secret tokens (`xapp-`, `xoxp-`, `xoxb-`) exclusively in macOS Keychain.
-#[allow(dead_code)]
 pub struct WorkspaceStore {
     metadata_path: PathBuf,
     backend: Box<dyn CredentialBackend>,
@@ -475,7 +452,6 @@ pub struct WorkspaceStore {
 impl WorkspaceStore {
     /// Open the default production store backed by `~/Library/Application Support/fast_slack/workspaces.json`
     /// and macOS Keychain (`com.fast-slack.credentials`), with `.slack/creds.env` dev fallback enabled.
-    #[allow(dead_code)]
     pub fn new() -> Result<Self, KeychainError> {
         Ok(Self {
             metadata_path: default_workspaces_path()?,
@@ -485,7 +461,6 @@ impl WorkspaceStore {
     }
 
     /// Construct a store with a custom metadata path and credential backend (for tests or custom config).
-    #[allow(dead_code)]
     pub fn with_path_and_backend(
         metadata_path: PathBuf,
         backend: Box<dyn CredentialBackend>,
@@ -498,14 +473,12 @@ impl WorkspaceStore {
         }
     }
 
-    #[allow(dead_code)]
     pub fn metadata_path(&self) -> &Path {
         &self.metadata_path
     }
 
     /// Load all saved non-secret workspace accounts from `workspaces.json`.
     /// Returns an empty list if the file does not yet exist.
-    #[allow(dead_code)]
     pub fn load_accounts(&self) -> Result<Vec<WorkspaceAccount>, KeychainError> {
         if !self.metadata_path.exists() {
             return Ok(Vec::new());
@@ -521,7 +494,6 @@ impl WorkspaceStore {
     }
 
     /// Atomically persist non-secret workspace metadata to `workspaces.json`.
-    #[allow(dead_code)]
     pub fn save_accounts(&self, accounts: &[WorkspaceAccount]) -> Result<(), KeychainError> {
         if let Some(parent) = self.metadata_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -546,7 +518,6 @@ impl WorkspaceStore {
     }
 
     /// Insert or update a workspace account's non-secret metadata by `team_id`.
-    #[allow(dead_code)]
     pub fn upsert_account(
         &self,
         account: WorkspaceAccount,
@@ -567,7 +538,6 @@ impl WorkspaceStore {
     }
 
     /// Save credentials into Keychain first, then upsert non-secret workspace metadata.
-    #[allow(dead_code)]
     pub fn save_workspace(
         &self,
         account: WorkspaceAccount,
@@ -578,7 +548,6 @@ impl WorkspaceStore {
     }
 
     /// Remove a workspace account from `workspaces.json` and delete its secret from Keychain.
-    #[allow(dead_code)]
     pub fn remove_account(&self, team_id: &str) -> Result<Vec<WorkspaceAccount>, KeychainError> {
         let mut accounts = self.load_accounts()?;
         accounts.retain(|a| a.team_id != team_id);
@@ -588,7 +557,6 @@ impl WorkspaceStore {
     }
 
     /// Load raw [`StoredCredentials`] for `team_id` directly from the credential backend.
-    #[allow(dead_code)]
     pub fn load_stored_credentials(
         &self,
         team_id: &str,
@@ -598,7 +566,6 @@ impl WorkspaceStore {
 
     /// Load runnable [`SlackCredentials`] for `team_id`, checking macOS Keychain first and
     /// optionally falling back to `.slack/creds.env` / environment variables in dev mode.
-    #[allow(dead_code)]
     pub fn load_credentials_for(
         &self,
         team_id: &str,
@@ -626,15 +593,6 @@ impl WorkspaceStore {
         }
 
         Ok(None)
-    }
-}
-
-fn redact_token(tok: &str) -> String {
-    let prefix: String = tok.chars().take(5).collect();
-    if prefix.is_empty() {
-        "[REDACTED]".into()
-    } else {
-        format!("{prefix}...[REDACTED]")
     }
 }
 

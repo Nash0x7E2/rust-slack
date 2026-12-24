@@ -1,6 +1,7 @@
 use crate::components::mono_icon;
 use crate::text_input::SlackTextInput;
 use crate::theme::SlackTheme;
+use fast_slack_core::redact_token;
 use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, FontWeight, Window, div, prelude::*, px, rgb,
     rgba,
@@ -751,15 +752,6 @@ fn render_labeled_input(
 fn non_empty_trimmed(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
-fn redact_token(tok: &str) -> String {
-    let prefix: String = tok.chars().take(5).collect();
-    if prefix.is_empty() {
-        "[REDACTED]".into()
-    } else {
-        format!("{prefix}...[REDACTED]")
-    }
 }
 
 #[cfg(test)]

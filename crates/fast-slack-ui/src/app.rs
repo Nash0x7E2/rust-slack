@@ -39,7 +39,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
-const MAX_ACTIVITY_ITEMS: usize = 200;
+const MAX_ACTIVITY_ITEMS: usize = 100;
+const MAX_NAV_HISTORY: usize = 50;
+const MAX_SEARCH_HITS: usize = 100;
+const MAX_CACHED_CHANNEL_META: usize = 16;
+const MAX_IN_MEMORY_MESSAGES: usize = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
@@ -111,7 +115,7 @@ pub struct SlackApp {
     pub create_channel_open: bool,
     pub new_channel_private: bool,
     pub auth_screen_open: bool,
-    pub auth_screen: AuthScreenState,
+    pub auth_screen: Option<AuthScreenState>,
     pub lightbox_media: Option<LightboxMedia>,
     pub context_menu: Option<MessageContextMenuState>,
     pub channel_details_open: bool,
@@ -219,7 +223,6 @@ impl SlackApp {
         let status_input = cx.new(|cx| SlackTextInput::new("What's your status?", false, cx));
         let group_dm_search_input =
             cx.new(|cx| SlackTextInput::new("Search people to message...", false, cx));
-        let auth_screen = AuthScreenState::new(false, cx);
 
         // Observe macOS window activation immediately (even when idle) so desktop notifications
         // suppress whenever the window is focused.
@@ -448,13 +451,26 @@ impl SlackApp {
         )
         .detach();
 
-        // Event-driven background listener: zero polling, wakes GPUI only when backend emits!
+        // Event-driven background listener: zero polling, coalesces queued updates into a
+        // single GPUI frame so startup bursts don't allocate extra Metal swapchain buffers.
         let rx = backend.update_rx.clone();
         cx.spawn(async move |this, cx| {
-            while let Ok(update) = rx.recv().await {
+            while let Ok(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while batch.len() < 64
+                    && let Ok(more) = rx.try_recv()
+                {
+                    batch.push(more);
+                }
                 let alive = this
                     .update(cx, |app, cx| {
-                        app.apply_backend_update(update, cx);
+                        let mut changed = false;
+                        for update in batch {
+                            changed |= app.apply_backend_update(update, cx);
+                        }
+                        if changed {
+                            cx.notify();
+                        }
                     })
                     .is_ok();
                 if !alive {
@@ -583,7 +599,7 @@ impl SlackApp {
             create_channel_open: false,
             new_channel_private: false,
             auth_screen_open: false,
-            auth_screen,
+            auth_screen: None,
             lightbox_media: None,
             context_menu: None,
             channel_details_open: false,
@@ -669,7 +685,7 @@ impl SlackApp {
         cx.notify();
     }
 
-    fn apply_backend_update(&mut self, update: BackendUpdate, cx: &mut Context<Self>) {
+    fn apply_backend_update(&mut self, update: BackendUpdate, cx: &mut Context<Self>) -> bool {
         match update {
             BackendUpdate::Connected {
                 user_id,
@@ -681,23 +697,33 @@ impl SlackApp {
                 self.connection_status = ConnectionStatus::Connected;
                 self.is_bot_mode = is_bot;
                 self.status_error = None;
-                if self.auth_screen_open {
-                    self.auth_screen.clear_inputs(cx);
+                if self.auth_screen_open || self.auth_screen.is_some() {
+                    if let Some(screen) = &mut self.auth_screen {
+                        screen.clear_inputs(cx);
+                    }
+                    self.auth_screen = None;
                     self.auth_screen_open = false;
                 }
             }
             BackendUpdate::ConnectionStatusChanged(status) => {
+                if self.connection_status == status {
+                    return false;
+                }
                 self.connection_status = status;
             }
             BackendUpdate::WorkspacesUpdated(workspaces) => {
-                if !workspaces.is_empty() {
-                    if !workspaces.iter().any(|w| w.id == self.active_workspace_id) {
-                        self.active_workspace_id = workspaces[0].id.clone();
-                    }
-                    self.workspaces = workspaces;
+                if workspaces.is_empty() || self.workspaces == workspaces {
+                    return false;
                 }
+                if !workspaces.iter().any(|w| w.id == self.active_workspace_id) {
+                    self.active_workspace_id = workspaces[0].id.clone();
+                }
+                self.workspaces = workspaces;
             }
             BackendUpdate::WorkspaceAccountsUpdated(accounts) => {
+                if self.workspace_accounts == accounts {
+                    return false;
+                }
                 self.workspace_accounts = accounts;
             }
             BackendUpdate::WorkspaceSwitched { workspace_id } => {
@@ -717,18 +743,28 @@ impl SlackApp {
                 self.context_menu = None;
                 self.lightbox_media = None;
                 self.composer_input.update(cx, |inp, cx| inp.clear(cx));
-                if self.auth_screen_open && self.auth_screen.status.is_busy() {
-                    self.auth_screen.status = AuthStatus::Success("Workspace connected!".into());
+                if self.auth_screen_open
+                    && let Some(screen) = &mut self.auth_screen
+                    && screen.status.is_busy()
+                {
+                    screen.status = AuthStatus::Success("Workspace connected!".into());
                 }
             }
             BackendUpdate::AuthRequired { reason } => {
-                self.auth_screen_open = true;
-                self.auth_screen.can_dismiss =
+                let can_dismiss =
                     !self.workspace_accounts.is_empty() && self.connection_id.is_some();
-                self.auth_screen.status = match reason {
+                let theme = self.theme;
+                let screen = self.auth_screen.get_or_insert_with(|| {
+                    let s = AuthScreenState::new(can_dismiss, cx);
+                    s.sync_theme(theme, cx);
+                    s
+                });
+                screen.can_dismiss = can_dismiss;
+                screen.status = match reason {
                     Some(msg) if !msg.is_empty() => AuthStatus::Error(msg),
                     _ => AuthStatus::Idle,
                 };
+                self.auth_screen_open = true;
             }
             BackendUpdate::SyncedState { users, channels } => {
                 self.users = users;
@@ -813,13 +849,16 @@ impl SlackApp {
             }
             BackendUpdate::ChannelUpserted(new_ch) => {
                 let cid = new_ch.id.clone();
+                let should_select = new_ch.is_member;
                 if let Some(existing) = self.channels.iter_mut().find(|c| c.id == cid) {
                     *existing = new_ch;
                 } else {
                     self.channels.push(new_ch);
                     self.channels.sort_by_cached_key(|c| c.name.to_lowercase());
                 }
-                self.select_channel(cid, cx);
+                if should_select {
+                    self.select_channel(cid, cx);
+                }
             }
             BackendUpdate::ChannelRenamed {
                 channel_id,
@@ -913,6 +952,10 @@ impl SlackApp {
                             *existing = message;
                         } else {
                             ch.messages.push(message);
+                            if ch.messages.len() > MAX_IN_MEMORY_MESSAGES {
+                                let excess = ch.messages.len() - MAX_IN_MEMORY_MESSAGES;
+                                ch.messages.drain(..excess);
+                            }
                         }
                     }
 
@@ -1011,11 +1054,19 @@ impl SlackApp {
                 }
             }
             BackendUpdate::PresenceChanged { user_id, online } => {
-                if let Some(u) = self.users.get_mut(&user_id) {
+                let mut changed = false;
+                if let Some(u) = self.users.get_mut(&user_id)
+                    && u.online != online
+                {
                     u.online = online;
+                    changed = true;
                 }
-                if user_id == self.current_user_id {
+                if user_id == self.current_user_id && self.status_modal.is_away != !online {
                     self.status_modal.is_away = !online;
+                    changed = true;
+                }
+                if !changed {
+                    return false;
                 }
             }
             BackendUpdate::SearchResultsLoaded {
@@ -1031,12 +1082,16 @@ impl SlackApp {
                         .map(|h| (h.channel_id.clone(), h.message_id.clone()))
                         .collect();
                     for hit in hits {
+                        if self.search_hits.len() >= MAX_SEARCH_HITS {
+                            break;
+                        }
                         if !seen.contains(&(hit.channel_id.clone(), hit.message_id.clone())) {
                             self.search_hits.push(hit);
                         }
                     }
                 } else {
                     self.search_hits = hits;
+                    self.search_hits.truncate(MAX_SEARCH_HITS);
                 }
                 self.search_query = query;
                 self.search_total = total;
@@ -1045,6 +1100,16 @@ impl SlackApp {
                 self.search_error = None;
             }
             BackendUpdate::PinsLoaded { channel_id, pins } => {
+                if self.channel_pins.len() >= MAX_CACHED_CHANNEL_META
+                    && !self.channel_pins.contains_key(&channel_id)
+                    && let Some(evict) = self
+                        .channel_pins
+                        .keys()
+                        .find(|k| k.as_str() != self.active_channel_id.as_str())
+                        .cloned()
+                {
+                    self.channel_pins.remove(&evict);
+                }
                 self.channel_pins.insert(channel_id, pins);
                 self.loading_channel_pins = false;
             }
@@ -1054,6 +1119,16 @@ impl SlackApp {
             } => {
                 if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
                     ch.member_ids = members.iter().map(|m| m.user_id.clone()).collect();
+                }
+                if self.channel_members.len() >= MAX_CACHED_CHANNEL_META
+                    && !self.channel_members.contains_key(&channel_id)
+                    && let Some(evict) = self
+                        .channel_members
+                        .keys()
+                        .find(|k| k.as_str() != self.active_channel_id.as_str())
+                        .cloned()
+                {
+                    self.channel_members.remove(&evict);
                 }
                 self.channel_members.insert(channel_id, members);
                 self.loading_channel_members = false;
@@ -1074,6 +1149,9 @@ impl SlackApp {
                 }
             }
             BackendUpdate::DraftsLoaded { drafts } => {
+                if drafts.is_empty() && self.drafts.is_empty() {
+                    return false;
+                }
                 self.drafts.clear();
                 for entry in drafts {
                     if !entry.text.trim().is_empty() {
@@ -1105,8 +1183,11 @@ impl SlackApp {
                 }
             }
             BackendUpdate::Error(err) => {
-                if self.auth_screen_open && self.auth_screen.status.is_busy() {
-                    self.auth_screen.status = AuthStatus::Error(err.clone());
+                if self.auth_screen_open
+                    && let Some(screen) = &mut self.auth_screen
+                    && screen.status.is_busy()
+                {
+                    screen.status = AuthStatus::Error(err.clone());
                 }
                 if self.search_loading {
                     self.search_loading = false;
@@ -1118,7 +1199,7 @@ impl SlackApp {
                 self.status_error = Some(err);
             }
         }
-        cx.notify();
+        true
     }
 
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -1141,7 +1222,9 @@ impl SlackApp {
                 i.set_colors(t.text_primary, t.text_muted, t.link_blue, cx);
             });
         }
-        self.auth_screen.sync_theme(t, cx);
+        if let Some(screen) = &self.auth_screen {
+            screen.sync_theme(t, cx);
+        }
         cx.notify();
     }
 
@@ -1223,35 +1306,45 @@ impl SlackApp {
     pub fn open_auth_screen(&mut self, can_dismiss: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace_menu_open = false;
         self.profile_menu_open = false;
-        self.auth_screen.can_dismiss = can_dismiss;
-        self.auth_screen.status = AuthStatus::Idle;
-        self.auth_screen.sync_theme(self.theme, cx);
+        let theme = self.theme;
+        let screen = self
+            .auth_screen
+            .get_or_insert_with(|| AuthScreenState::new(can_dismiss, cx));
+        screen.can_dismiss = can_dismiss;
+        screen.status = AuthStatus::Idle;
+        screen.sync_theme(theme, cx);
+        let fh = screen.app_token_input.read(cx).focus_handle(cx);
         self.auth_screen_open = true;
-        let fh = self.auth_screen.app_token_input.read(cx).focus_handle(cx);
         window.focus(&fh);
         cx.notify();
     }
 
     pub fn close_auth_screen(&mut self, cx: &mut Context<Self>) {
-        if !self.auth_screen.can_dismiss {
+        if !self.auth_screen.as_ref().is_some_and(|s| s.can_dismiss) {
             return;
         }
-        self.auth_screen.clear_inputs(cx);
+        if let Some(screen) = &mut self.auth_screen {
+            screen.clear_inputs(cx);
+        }
+        self.auth_screen = None;
         self.auth_screen_open = false;
         cx.notify();
     }
 
     fn submit_quick_token_auth(&mut self, cx: &mut Context<Self>) {
-        let sub = self.auth_screen.quick_token_values(cx);
+        let Some(screen) = &mut self.auth_screen else {
+            return;
+        };
+        let sub = screen.quick_token_values(cx);
         if let Err(err) = sub.validate() {
-            self.auth_screen.status = AuthStatus::Error(err);
+            screen.status = AuthStatus::Error(err);
             cx.notify();
             return;
         }
-        let is_bot = sub.user_token.is_none();
-        let api_token = match sub.user_token.or(sub.bot_token) {
-            Some(tok) => tok,
-            None => return,
+        let (api_token, secondary_api_token, is_bot) = match (sub.user_token, sub.bot_token) {
+            (Some(user_tok), bot_opt) => (user_tok, bot_opt, false),
+            (None, Some(bot_tok)) => (bot_tok, None, true),
+            (None, None) => return,
         };
         let account = WorkspaceAccount {
             team_id: String::new(),
@@ -1265,23 +1358,27 @@ impl SlackApp {
             user_id: None,
             accent_hex: 0,
         };
-        self.auth_screen.status = AuthStatus::Verifying;
+        screen.status = AuthStatus::Verifying;
         self.backend.send(BackendCommand::AddWorkspace {
             account,
             app_token: sub.app_token,
             api_token,
+            secondary_api_token,
         });
         cx.notify();
     }
 
     fn submit_oauth_auth(&mut self, cx: &mut Context<Self>) {
-        let sub = self.auth_screen.oauth_values(cx);
+        let Some(screen) = &mut self.auth_screen else {
+            return;
+        };
+        let sub = screen.oauth_values(cx);
         if let Err(err) = sub.validate() {
-            self.auth_screen.status = AuthStatus::Error(err);
+            screen.status = AuthStatus::Error(err);
             cx.notify();
             return;
         }
-        self.auth_screen.status = AuthStatus::WaitingForBrowser;
+        screen.status = AuthStatus::WaitingForBrowser;
         self.backend.send(BackendCommand::StartOAuth {
             client_id: sub.client_id,
             client_secret: sub.client_secret,
@@ -1383,6 +1480,10 @@ impl SlackApp {
             self.active_channel_id = channel_id.clone();
             self.nav_history.truncate(self.nav_cursor + 1);
             self.nav_history.push(channel_id.clone());
+            if self.nav_history.len() > MAX_NAV_HISTORY {
+                let excess = self.nav_history.len() - MAX_NAV_HISTORY;
+                self.nav_history.drain(..excess);
+            }
             self.nav_cursor = self.nav_history.len().saturating_sub(1);
             if matches!(self.right_pane, RightPane::Thread(_)) {
                 self.right_pane = RightPane::None;
@@ -2393,7 +2494,9 @@ impl SlackApp {
             } else if self.group_dm_modal_open {
                 self.group_dm_modal_open = false;
                 self.group_dm_modal.clear();
-            } else if self.auth_screen_open && self.auth_screen.can_dismiss {
+            } else if self.auth_screen_open
+                && self.auth_screen.as_ref().is_some_and(|s| s.can_dismiss)
+            {
                 self.close_auth_screen(cx);
             }
             if self.quick_switcher_open {
@@ -2498,27 +2601,30 @@ impl SlackApp {
         }
     }
 
-    fn render_auth_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_auth_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let screen = self.auth_screen.as_ref()?;
         let callbacks = AuthScreenCallbacks {
             on_select_quick_tab: Box::new(cx.listener(|this, _, window, cx| {
-                this.auth_screen.active_tab = AuthTab::QuickToken;
-                let fh = this.auth_screen.app_token_input.read(cx).focus_handle(cx);
-                window.focus(&fh);
-                cx.notify();
+                if let Some(screen) = &mut this.auth_screen {
+                    screen.active_tab = AuthTab::QuickToken;
+                    let fh = screen.app_token_input.read(cx).focus_handle(cx);
+                    window.focus(&fh);
+                    cx.notify();
+                }
             })),
             on_select_oauth_tab: Box::new(cx.listener(|this, _, window, cx| {
-                this.auth_screen.active_tab = AuthTab::OAuth;
-                let fh = this
-                    .auth_screen
-                    .oauth_client_id_input
-                    .read(cx)
-                    .focus_handle(cx);
-                window.focus(&fh);
-                cx.notify();
+                if let Some(screen) = &mut this.auth_screen {
+                    screen.active_tab = AuthTab::OAuth;
+                    let fh = screen.oauth_client_id_input.read(cx).focus_handle(cx);
+                    window.focus(&fh);
+                    cx.notify();
+                }
             })),
             on_copy_manifest: Box::new(cx.listener(|this, _, _, cx| {
                 copy_manifest_to_clipboard(cx);
-                this.auth_screen.manifest_copied = true;
+                if let Some(screen) = &mut this.auth_screen {
+                    screen.manifest_copied = true;
+                }
                 cx.notify();
             })),
             on_submit_tokens: Box::new(cx.listener(|this, _, _, cx| {
@@ -2527,13 +2633,13 @@ impl SlackApp {
             on_start_oauth: Box::new(cx.listener(|this, _, _, cx| {
                 this.submit_oauth_auth(cx);
             })),
-            on_dismiss: self.auth_screen.can_dismiss.then(|| {
+            on_dismiss: screen.can_dismiss.then(|| {
                 Box::new(cx.listener(|this, _, _, cx| {
                     this.close_auth_screen(cx);
                 })) as AuthClickCallback
             }),
         };
-        render_auth_screen(&self.auth_screen, self.theme, callbacks)
+        Some(render_auth_screen(screen, self.theme, callbacks).into_any_element())
     }
 
     fn render_channel_details_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -2940,7 +3046,7 @@ impl Render for SlackApp {
                 d.when_some(self.render_lightbox_overlay(cx), |el, lb| el.child(lb))
             })
             .when(self.auth_screen_open, |d| {
-                d.child(self.render_auth_overlay(cx))
+                d.when_some(self.render_auth_overlay(cx), |el, auth| el.child(auth))
             })
     }
 }

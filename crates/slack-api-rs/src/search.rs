@@ -40,7 +40,6 @@ pub struct SearchMatch {
 
 impl SearchMatch {
     /// Best-effort display author for this search hit.
-    #[allow(dead_code)]
     pub fn author_label(&self) -> &str {
         self.username
             .as_deref()
@@ -89,7 +88,6 @@ pub struct SearchMessagesResponse {
 impl SlackApiClient {
     /// Server-side workspace message search (`GET /api/search.messages`, newest-first).
     /// Supports full Slack modifiers such as `in:#channel`, `from:@user`, and `has:link`.
-    #[allow(dead_code)]
     pub async fn search_messages(
         &self,
         query: &str,

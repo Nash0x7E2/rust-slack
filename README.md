@@ -2,7 +2,7 @@
 
 ![Cold start comparison between Slack and Rust Slack](docs/assets/startup_comparison.gif)
 
-An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) connected directly to the **real Slack Web API + Socket Mode** for live messaging, threads, reactions, full emoji support (all 1,850+ Unicode emojis, skin tones, custom workspace emojis), Slack `mrkdwn`, and message editing/deleting. Built with [GPUI](https://www.gpui.rs/) on Metal and a custom Rust Slack API client (`crates/slack-api-rs`).
+An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) connected directly to the **real Slack Web API + Socket Mode** for live messaging, threads (`reply_broadcast`), reactions with hover tooltips, full emoji support (1,850+ Unicode emojis, skin tones, custom workspace emojis), Slack `mrkdwn`, Block Kit & link unfurls, inline image previews + lightbox, file uploads (`Cmd+V` screenshot paste & `+` picker), server-side search, channel management, scheduled messages, macOS notifications & Dock badge, and an offline SQLite WAL cache with automatic outbox flush. Built with [GPUI](https://www.gpui.rs/) on Metal and a custom Rust Slack API client (`crates/slack-api-rs`).
 
 ## Benchmarks
 
@@ -32,9 +32,14 @@ Measured head-to-head against `/Applications/Slack.app` (v4.53.304) on an Apple 
 2. Under **Basic Information → App-Level Tokens**, click **Generate Token and Scopes**, add `connections:write`, and copy the `xapp-...` token.
 3. Under **OAuth & Permissions**, click **Install to Workspace** and copy the **User OAuth Token** (`xoxp-...`) and/or **Bot User OAuth Token** (`xoxb-...`).
 
-### 2. Configure Slack credentials
+### 2. Sign in (macOS Keychain or `.slack/creds.env`)
 
-Save them in `.slack/creds.env` (gitignored):
+Launch `fast_slack` and use the built-in onboarding screen (`+ Add workspace` in the workspace switcher anytime):
+
+- **Quick Token Setup** — 1-click **Copy App Manifest YAML**, paste your `xapp-...` and `xoxp-...`/`xoxb-...` tokens, and verify live via `auth.test`. Tokens are stored exclusively in **macOS Keychain** (`com.fast-slack.credentials`); only non-secret workspace metadata is saved in `~/Library/Application Support/fast_slack/workspaces.json`.
+- **Sign in with Slack (OAuth v2)** — Local loopback listener on `127.0.0.1` (ephemeral port) with PKCE S256 and constant-time CSRF `state` verification.
+
+For local CLI / dev workflows, `.slack/creds.env` (gitignored) and environment variables remain supported as a fallback:
 
 ```bash
 mkdir -p .slack
@@ -45,7 +50,12 @@ SLACK_BOT_TOKEN="xoxb-..."
 EOF
 ```
 
-Or export the same variables in your shell. See [`docs/adr/0004-slack-api-protocol.md`](docs/adr/0004-slack-api-protocol.md) for the full Web API + Socket Mode wire protocol.
+See [`docs/adr/0004-slack-api-protocol.md`](docs/adr/0004-slack-api-protocol.md) for the full Web API + Socket Mode wire protocol.
+
+### Offline Cache & Keyboard Shortcuts
+
+- **Offline SQLite WAL Cache:** Messages (pruned to newest 200/channel), users, channels, drafts, and queued offline messages are persisted in `~/Library/Application Support/fast_slack/cache.db` (zero tokens stored) for instant cold-start hydration and automatic reconnect outbox flushing. Remote avatars and thumbnails use an 8 MiB RAM LRU + 64 MiB disk cache (`~/Library/Caches/fast_slack/assets`).
+- **Shortcuts:** `⌘K` Quick Switcher · `⌘F` Server Search (`in:#ch`, `from:@user`, `has:link`) · `⌘1`–`⌘9` Switch workspaces · `⌘[` / `⌘]` Back / Forward · `⌘V` Paste screenshot image to upload · `⌘C` Copy selected message · `@` / `#` / `:` Keyboard autocomplete (`↑`/`↓`/`Tab`/`Enter`/`Esc`) · Right-click or `⋮` Message context menu.
 
 ## Running
 

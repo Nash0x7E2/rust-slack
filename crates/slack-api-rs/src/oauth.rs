@@ -1,4 +1,4 @@
-use crate::auth::SlackCredentials;
+use crate::auth::{SlackCredentials, redact_token as redact_secret};
 use crate::client::SlackApiClient;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
@@ -18,7 +18,6 @@ const OAUTH_USER_AGENT: &str = "fast-slack-rust/0.1.0";
 const MAX_CALLBACK_HTTP_BYTES: usize = 8192;
 
 /// Default Bot scopes matching `docs/slack-app-manifest.yaml`.
-#[allow(dead_code)]
 pub const DEFAULT_BOT_SCOPES: &[&str] = &[
     "channels:history",
     "channels:join",
@@ -44,7 +43,6 @@ pub const DEFAULT_BOT_SCOPES: &[&str] = &[
 ];
 
 /// Default User scopes matching `docs/slack-app-manifest.yaml`.
-#[allow(dead_code)]
 pub const DEFAULT_USER_SCOPES: &[&str] = &[
     "channels:history",
     "channels:read",
@@ -71,7 +69,6 @@ pub const DEFAULT_USER_SCOPES: &[&str] = &[
 ];
 
 /// Configuration for Slack OAuth v2 loopback authorization flow.
-#[allow(dead_code)]
 #[derive(Clone)]
 pub struct OAuthConfig {
     pub client_id: String,
@@ -93,7 +90,6 @@ pub struct OAuthConfig {
 }
 
 impl OAuthConfig {
-    #[allow(dead_code)]
     pub fn new(client_id: impl Into<String>, client_secret: impl Into<String>) -> Self {
         Self {
             client_id: client_id.into(),
@@ -108,7 +104,6 @@ impl OAuthConfig {
         }
     }
 
-    #[allow(dead_code)]
     pub fn with_app_token(mut self, app_token: impl Into<String>) -> Self {
         let trimmed = app_token.into().trim().to_string();
         self.app_token = (!trimmed.is_empty()).then_some(trimmed);
@@ -136,7 +131,6 @@ impl fmt::Debug for OAuthConfig {
 }
 
 /// Tokens and workspace identity returned by Slack's `oauth.v2.access` exchange.
-#[allow(dead_code)]
 #[derive(Clone)]
 pub struct OAuthResult {
     pub team_id: String,
@@ -154,7 +148,6 @@ pub struct OAuthResult {
 
 impl OAuthResult {
     /// Preferred Web API token `(token, is_bot)`, preferring user token (`xoxp-`) over bot (`xoxb-`).
-    #[allow(dead_code)]
     pub fn preferred_api_token(&self) -> Option<(&str, bool)> {
         if let Some(tok) = self.user_token.as_deref().filter(|s| !s.is_empty()) {
             Some((tok, false))
@@ -186,7 +179,6 @@ impl fmt::Debug for OAuthResult {
 }
 
 /// PKCE S256 verifier and derived challenge (RFC 7636).
-#[allow(dead_code)]
 #[derive(Clone)]
 pub struct PkceChallenge {
     pub verifier: String,
@@ -205,7 +197,6 @@ impl fmt::Debug for PkceChallenge {
 }
 
 /// Verified non-secret workspace and user identity returned by [`verify_credentials`].
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedIdentity {
     pub team_id: String,
@@ -219,7 +210,6 @@ pub struct VerifiedIdentity {
 }
 
 /// Parsed query parameters from the loopback `/callback` HTTP request.
-#[allow(dead_code)]
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallbackQuery {
     pub code: Option<String>,
@@ -240,7 +230,6 @@ impl fmt::Debug for CallbackQuery {
 }
 
 /// Outcome of inspecting a single HTTP request arriving at the loopback listener.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallbackRequest {
     /// Request targeted `/callback` with parsed query parameters.
@@ -295,7 +284,6 @@ struct OAuthAuthedUser {
 }
 
 /// Generate a cryptographically random URL-safe base64 token from the OS CSPRNG.
-#[allow(dead_code)]
 pub fn generate_random_token(num_bytes: usize) -> Result<String> {
     if num_bytes == 0 {
         bail!("random token length must be greater than zero");
@@ -306,14 +294,12 @@ pub fn generate_random_token(num_bytes: usize) -> Result<String> {
 }
 
 /// Compute an RFC 7636 PKCE S256 challenge from an existing verifier string.
-#[allow(dead_code)]
 pub fn pkce_challenge_from_verifier(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
     URL_SAFE_NO_PAD.encode(digest)
 }
 
 /// Generate a fresh PKCE S256 verifier (32 random bytes -> 43 base64url chars) and challenge.
-#[allow(dead_code)]
 pub fn generate_pkce() -> Result<PkceChallenge> {
     let verifier = generate_random_token(32)?;
     let challenge = pkce_challenge_from_verifier(&verifier);
@@ -325,7 +311,6 @@ pub fn generate_pkce() -> Result<PkceChallenge> {
 }
 
 /// Build Slack's OAuth v2 authorize URL with CSRF `state` and optional PKCE S256 challenge.
-#[allow(dead_code)]
 pub fn build_authorize_url(
     config: &OAuthConfig,
     redirect_uri: &str,
@@ -365,7 +350,6 @@ pub fn build_authorize_url(
 }
 
 /// Parse an incoming raw HTTP/1.1 request received on the local loopback server.
-#[allow(dead_code)]
 pub fn parse_callback_request(raw_http: &str) -> Result<CallbackRequest> {
     let request_line = raw_http
         .lines()
@@ -409,7 +393,6 @@ pub fn parse_callback_request(raw_http: &str) -> Result<CallbackRequest> {
 }
 
 /// Validate the CSRF `state` token and extract the authorization `code` from a callback query.
-#[allow(dead_code)]
 pub fn validate_callback_state(expected_state: &str, query: &CallbackQuery) -> Result<String> {
     if let Some(err) = &query.error {
         if let Some(desc) = &query.error_description {
@@ -438,7 +421,6 @@ pub fn validate_callback_state(expected_state: &str, query: &CallbackQuery) -> R
 }
 
 /// Exchange a Slack OAuth v2 authorization `code` via `POST /api/oauth.v2.access`.
-#[allow(dead_code)]
 pub async fn exchange_oauth_code(
     http: &Client,
     config: &OAuthConfig,
@@ -516,7 +498,6 @@ pub async fn exchange_oauth_code(
 ///
 /// Opens the system browser (when `config.open_browser` is true), validates CSRF `state`,
 /// sends PKCE S256 verifier on exchange, and serves a clean confirmation HTML page.
-#[allow(dead_code)]
 pub async fn run_loopback_oauth(config: &OAuthConfig) -> Result<OAuthResult> {
     let should_open = config.open_browser;
     run_loopback_oauth_with_opener(config, move |url| {
@@ -529,7 +510,6 @@ pub async fn run_loopback_oauth(config: &OAuthConfig) -> Result<OAuthResult> {
 }
 
 /// Variant of [`run_loopback_oauth`] accepting a custom callback to open or handle the authorize URL.
-#[allow(dead_code)]
 pub async fn run_loopback_oauth_with_opener<F>(
     config: &OAuthConfig,
     on_authorize_url: F,
@@ -665,7 +645,6 @@ where
 
 /// Verify an App-Level token (`xapp-`) and Web API token (`xoxp-` / `xoxb-`) against Slack's
 /// `auth.test` and `apps.connections.open` endpoints before saving credentials.
-#[allow(dead_code)]
 pub async fn verify_credentials(
     app_token: &str,
     api_token: &str,
@@ -675,7 +654,6 @@ pub async fn verify_credentials(
 }
 
 /// Testable variant of [`verify_credentials`] allowing a custom Slack API base URL.
-#[allow(dead_code)]
 pub async fn verify_credentials_with_base_url(
     app_token: &str,
     api_token: &str,
@@ -743,7 +721,6 @@ pub async fn verify_credentials_with_base_url(
 }
 
 /// Launch the system browser for an authorization URL without blocking.
-#[allow(dead_code)]
 pub fn open_system_browser(url: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
@@ -938,15 +915,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
-}
-
-fn redact_secret(secret: &str) -> String {
-    let prefix: String = secret.chars().take(5).collect();
-    if prefix.is_empty() {
-        "[REDACTED]".into()
-    } else {
-        format!("{prefix}...[REDACTED]")
-    }
 }
 
 #[cfg(test)]

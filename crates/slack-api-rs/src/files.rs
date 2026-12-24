@@ -142,7 +142,6 @@ impl SlackApiClient {
     /// Step 1 of Slack's external file upload flow (`POST /api/files.getUploadURLExternal`).
     ///
     /// Uses `application/x-www-form-urlencoded` with `filename` and `length` as required by Slack.
-    #[allow(dead_code)]
     pub async fn get_upload_url_external(
         &self,
         filename: &str,
@@ -197,7 +196,6 @@ impl SlackApiClient {
     /// Step 2 of Slack's external file upload flow: POST raw bytes to Slack's presigned `upload_url`.
     ///
     /// Intentionally omits the Slack Bearer header since presigned URLs embed their own auth.
-    #[allow(dead_code)]
     pub async fn upload_bytes_to_external_url(
         &self,
         upload_url: &str,
@@ -240,7 +238,6 @@ impl SlackApiClient {
     }
 
     /// Step 3 of Slack's external file upload flow (`POST /api/files.completeUploadExternal`).
-    #[allow(dead_code)]
     pub async fn complete_upload_external(
         &self,
         file_id: &str,
@@ -270,7 +267,6 @@ impl SlackApiClient {
 
     /// High-level convenience helper executing Slack's full 3-step external file upload pipeline
     /// and returning the uploaded Slack `file_id`.
-    #[allow(dead_code)]
     pub async fn upload_file(
         &self,
         channel_id: &str,
@@ -309,59 +305,13 @@ impl SlackApiClient {
     ///
     /// Enforces the ceiling both before streaming (via `Content-Length`) and incrementally while
     /// reading chunks so chunked responses cannot exceed the RAM budget.
-    #[allow(dead_code)]
     pub async fn download_private_thumb(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>> {
-        let cap = if max_bytes == 0 {
-            DEFAULT_MAX_THUMB_BYTES
-        } else {
-            max_bytes
-        };
-
-        let mut resp = self
-            .http
-            .get(url)
-            .bearer_auth(&self.creds.api_token)
-            .send()
-            .await
-            .with_context(|| format!("GET private thumb {url}"))?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            bail!("GET private thumb failed with HTTP {status}");
-        }
-
-        if let Some(content_len) = resp.content_length()
-            && content_len > cap as u64
-        {
-            bail!(
-                "private thumbnail rejected: Content-Length {content_len} exceeds {cap} byte limit"
-            );
-        }
-
-        let initial_cap = resp
-            .content_length()
-            .map(|n| (n as usize).min(cap))
-            .unwrap_or(0);
-        let mut buf = Vec::with_capacity(initial_cap);
-
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .with_context(|| format!("read private thumb stream {url}"))?
-        {
-            if buf.len().saturating_add(chunk.len()) > cap {
-                bail!("private thumbnail rejected: streamed body exceeds {cap} byte limit");
-            }
-            buf.extend_from_slice(&chunk);
-        }
-
-        Ok(buf)
+        self.download_bytes_bounded(url, true, max_bytes).await
     }
 }
 
 /// Extract structured link unfurls and Block Kit cards from raw Slack message `attachments`
 /// and `blocks` JSON arrays.
-#[allow(dead_code)]
 pub fn parse_message_unfurls_and_blocks(
     raw_attachments: &[Value],
     raw_blocks: &[Value],
@@ -370,7 +320,6 @@ pub fn parse_message_unfurls_and_blocks(
 }
 
 /// Parse Slack's `message.attachments` JSON array into structured [`ParsedUnfurl`] cards.
-#[allow(dead_code)]
 pub fn parse_unfurls(raw_attachments: &[Value]) -> Vec<ParsedUnfurl> {
     let mut out = Vec::new();
     for att in raw_attachments {
@@ -445,7 +394,6 @@ pub fn parse_unfurls(raw_attachments: &[Value]) -> Vec<ParsedUnfurl> {
 /// Supports `header`, `section` (with text, fields, and image accessory), `divider`, `context`,
 /// and `image` blocks. Intentionally skips `rich_text` blocks (which duplicate plain `msg.text`)
 /// and ignores unrecognized block types safely.
-#[allow(dead_code)]
 pub fn parse_block_cards(raw_blocks: &[Value]) -> Vec<ParsedBlockCard> {
     let mut out = Vec::new();
     for block in raw_blocks {

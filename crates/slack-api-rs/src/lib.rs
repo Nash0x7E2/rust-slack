@@ -7,7 +7,7 @@ pub mod oauth;
 pub mod search;
 pub mod users;
 
-pub use auth::{SlackCredentials, SlackTokenMode};
+pub use auth::{SlackCredentials, SlackTokenMode, redact_token};
 pub use channels::*;
 pub use client::SlackApiClient;
 pub use files::{

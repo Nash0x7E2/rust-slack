@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::model::{
     CanvasDoc, ChannelKind, DraftEntry, SlackChannel, SlackMessage, UserProfile, WorkspaceInfo,
 };
@@ -142,6 +140,8 @@ impl OfflineStore {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -1024;
+             PRAGMA mmap_size = 0;
              PRAGMA temp_store = MEMORY;
              PRAGMA busy_timeout = 5000;",
         )?;

@@ -2,7 +2,7 @@ use crate::activity_view::{
     detect_activity_item, render_activity_view, render_drafts_and_scheduled_view,
     render_schedule_send_popover, render_threads_view,
 };
-use crate::assets::register_dynamic_asset;
+use crate::assets::{register_avatar_alias, register_dynamic_asset};
 use crate::auth_screen::{
     AuthClickCallback, AuthScreenCallbacks, AuthScreenState, AuthStatus, AuthTab,
     copy_manifest_to_clipboard, friendly_auth_error, render_auth_screen,
@@ -67,6 +67,7 @@ pub enum RightPane {
     Thread(String), // parent message id
     Canvas,
     Search,
+    Profile(String), // user id
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,10 +142,11 @@ pub struct SlackApp {
     pub thread_ac_dismissed: bool,
     pub thread_reply_broadcast: bool,
 
-    // Collapsible sidebar sections
+    // Collapsible sidebar sections & DMs filter
     pub starred_open: bool,
     pub channels_open: bool,
     pub dms_open: bool,
+    pub dms_unreads_only: bool,
 
     // Right contextual split pane & server search state
     pub right_pane: RightPane,
@@ -179,6 +181,7 @@ pub struct SlackApp {
     pub topic_input: Entity<SlackTextInput>,
     pub status_input: Entity<SlackTextInput>,
     pub group_dm_search_input: Entity<SlackTextInput>,
+    pub dm_filter_input: Entity<SlackTextInput>,
     pub feed_scroll: ScrollHandle,
     pub sidebar_scroll: ScrollHandle,
 
@@ -223,6 +226,12 @@ impl SlackApp {
         let status_input = cx.new(|cx| SlackTextInput::new("What's your status?", false, cx));
         let group_dm_search_input =
             cx.new(|cx| SlackTextInput::new("Search people to message...", false, cx));
+        let dm_filter_input = cx.new(|cx| {
+            let mut inp = SlackTextInput::new("Find a DM…", false, cx);
+            let t = SlackTheme::midnight_dark();
+            inp.set_colors(t.sidebar_text_active, t.sidebar_text_muted, t.link_blue, cx);
+            inp
+        });
 
         // Observe macOS window activation immediately (even when idle) so desktop notifications
         // suppress whenever the window is focused.
@@ -451,6 +460,16 @@ impl SlackApp {
         )
         .detach();
 
+        cx.subscribe(
+            &dm_filter_input,
+            |_this: &mut Self, _, ev: &TextInputEvent, cx| {
+                if matches!(ev, TextInputEvent::Changed | TextInputEvent::Escape) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
         // Event-driven background listener: zero polling, coalesces queued updates into a
         // single GPUI frame so startup bursts don't allocate extra Metal swapchain buffers.
         let rx = backend.update_rx.clone();
@@ -623,6 +642,7 @@ impl SlackApp {
             starred_open: true,
             channels_open: true,
             dms_open: true,
+            dms_unreads_only: false,
             right_pane: RightPane::None,
             search_query: String::new(),
             search_hits: Vec::new(),
@@ -651,6 +671,7 @@ impl SlackApp {
             topic_input,
             status_input,
             group_dm_search_input,
+            dm_filter_input,
             feed_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             last_frame_at: None,
@@ -753,6 +774,9 @@ impl SlackApp {
             BackendUpdate::AuthRequired { reason } => {
                 let has_accounts = !self.workspace_accounts.is_empty();
                 let can_dismiss = has_accounts && self.connection_id.is_some();
+                if !can_dismiss {
+                    self.connection_id = None;
+                }
                 let screen = self.ensure_auth_screen(can_dismiss, cx);
                 // On clean first-run (no configured workspaces yet), show a friendly welcome instead
                 // of a red error banner; display actionable hints on real auth failures.
@@ -768,6 +792,11 @@ impl SlackApp {
                 self.auth_screen_open = true;
             }
             BackendUpdate::SyncedState { users, channels } => {
+                for (uid, profile) in &users {
+                    if let Some(key) = profile.avatar_asset_key() {
+                        register_avatar_alias(uid, key);
+                    }
+                }
                 self.users = users;
                 self.channels = channels;
                 if !self.channels.iter().any(|c| c.id == self.active_channel_id)
@@ -1070,6 +1099,25 @@ impl SlackApp {
                     return false;
                 }
             }
+            BackendUpdate::UserProfileUpdated(profile) => {
+                if let Some(key) = profile.avatar_asset_key() {
+                    register_avatar_alias(&profile.id, key);
+                }
+                let uid = profile.id.clone();
+                let new_name = profile.name.clone();
+                self.users.insert(uid.clone(), profile);
+                for ch in &mut self.channels {
+                    if ch.kind == ChannelKind::Dm
+                        && ch.dm_peer_id(&self.current_user_id) == Some(uid.as_str())
+                    {
+                        ch.name = if ch.is_self_dm(&self.current_user_id) {
+                            format!("{new_name} (you)")
+                        } else {
+                            new_name.clone()
+                        };
+                    }
+                }
+            }
             BackendUpdate::SearchResultsLoaded {
                 query,
                 hits,
@@ -1223,6 +1271,9 @@ impl SlackApp {
                 i.set_colors(t.text_primary, t.text_muted, t.link_blue, cx);
             });
         }
+        self.dm_filter_input.update(cx, |i, cx| {
+            i.set_colors(t.sidebar_text_active, t.sidebar_text_muted, t.link_blue, cx);
+        });
         if let Some(screen) = &self.auth_screen {
             screen.sync_theme(t, cx);
         }
@@ -1294,6 +1345,31 @@ impl SlackApp {
         self.active_workspace_id = workspace_id.clone();
         self.backend
             .send(BackendCommand::SwitchWorkspace { workspace_id });
+        cx.notify();
+    }
+
+    pub fn open_user_profile(&mut self, user_id: String, cx: &mut Context<Self>) {
+        if user_id.is_empty() {
+            return;
+        }
+        self.right_pane = RightPane::Profile(user_id.clone());
+        self.backend
+            .send(BackendCommand::RefreshUserProfile { user_id });
+        cx.notify();
+    }
+
+    pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.profile_menu_open = false;
+        self.workspace_menu_open = false;
+        self.connection_id = None;
+        self.connection_status = ConnectionStatus::Offline { queued: 0 };
+        self.channels.clear();
+        self.users.clear();
+        self.active_channel_id.clear();
+        self.right_pane = RightPane::None;
+        self.center_stage = CenterStage::Channel;
+        self.status_error = None;
+        self.backend.send(BackendCommand::SignOut);
         cx.notify();
     }
 

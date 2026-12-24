@@ -378,6 +378,9 @@ pub enum SlackSocketEvent {
         channel_id: String,
         user_id: String,
     },
+    UserChanged {
+        user: Box<SlackUser>,
+    },
     Disconnect {
         reason: Option<String>,
     },
@@ -552,6 +555,19 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                         }
                     };
                     (event_id, Some(parsed))
+                }
+                "user_change" => {
+                    if let Some(u_val) = event.get("user")
+                        && let Ok(user) = serde_json::from_value::<SlackUser>(u_val.clone())
+                    {
+                        return (
+                            event_id,
+                            Some(SlackSocketEvent::UserChanged {
+                                user: Box::new(user),
+                            }),
+                        );
+                    }
+                    (event_id, None)
                 }
                 "channel_archive" | "member_joined_channel" | "member_left_channel" => {
                     let parsed = crate::channels::parse_channel_lifecycle_event(event).map(|ev| {

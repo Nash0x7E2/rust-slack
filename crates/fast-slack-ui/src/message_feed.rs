@@ -15,6 +15,7 @@ use gpui::{
     Context, FontWeight, MouseButton, ObjectFit, SharedString, Window, div, img, prelude::*, px,
     rgb, rgba,
 };
+use std::rc::Rc;
 
 struct ReactionTooltip {
     text: SharedString,
@@ -854,11 +855,27 @@ impl SlackApp {
             .editing_message
             .as_ref()
             .is_some_and(|(cid, id)| cid == &ch_id && id == &mid);
+        let weak_user = cx.weak_entity();
+        let weak_chan = cx.weak_entity();
         let md_ctx = MrkdwnContext {
             users: &self.users,
             channels: &self.channels,
             custom_emojis: &self.custom_emojis,
+            on_user_mention: Some(Rc::new(move |uid, _window, cx| {
+                let _ = weak_user.update(cx, |this, cx| {
+                    this.open_user_profile(uid, cx);
+                });
+            })),
+            on_channel_mention: Some(Rc::new(move |cid, _window, cx| {
+                let _ = weak_chan.update(cx, |this, cx| {
+                    this.select_channel(cid, cx);
+                });
+            })),
         };
+        let author_uid_avatar = msg.user_id.clone();
+        let author_uid_name = msg.user_id.clone();
+        let mid_avatar = mid.clone();
+        let mid_name = mid.clone();
         let short_time = msg
             .display_time
             .split_whitespace()
@@ -941,8 +958,14 @@ impl SlackApp {
                     8.0,
                     13.0,
                 )
+                .id(SharedString::from(format!("msg-avatar-{mid_avatar}")))
                 .flex_none()
                 .mt(px(2.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_user_profile(author_uid_avatar.clone(), cx);
+                }))
                 .into_any_element()
             })
             // Right column: author header, formatted markdown body, reactions, thread reply bar
@@ -961,9 +984,16 @@ impl SlackApp {
                                 .gap_2()
                                 .child(
                                     div()
+                                        .id(SharedString::from(format!("msg-author-{mid_name}")))
                                         .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(t.text_primary)
+                                        .cursor_pointer()
+                                        .hover(|s| s.underline())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.open_user_profile(author_uid_name.clone(), cx);
+                                        }))
                                         .child(msg.author_name.clone()),
                                 )
                                 .child(

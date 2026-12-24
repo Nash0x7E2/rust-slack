@@ -1,7 +1,17 @@
 use crate::client::SlackApiClient;
-use crate::models::SlackOkResponse;
+use crate::models::{SlackOkResponse, SlackUser};
 use anyhow::{Result, bail};
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[derive(Debug, Deserialize)]
+struct UserInfoResponse {
+    ok: bool,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    user: Option<SlackUser>,
+}
 
 /// Build the JSON request body for `POST /api/users.profile.set`.
 pub fn build_set_status_payload(
@@ -47,6 +57,21 @@ impl SlackApiClient {
             );
         }
         Ok(())
+    }
+
+    /// Fetch a single user's latest profile (`GET /api/users.info`).
+    pub async fn get_user_info(&self, user_id: &str) -> Result<SlackUser> {
+        let resp: UserInfoResponse = self
+            .get_json("users.info", &[("user", user_id.to_string())])
+            .await?;
+        if !resp.ok {
+            bail!(
+                "users.info({user_id}) failed: {}",
+                resp.error.as_deref().unwrap_or("unknown_error")
+            );
+        }
+        resp.user
+            .ok_or_else(|| anyhow::anyhow!("users.info({user_id}) returned no user payload"))
     }
 
     /// Set the authenticated user's presence (`POST /api/users.setPresence`).

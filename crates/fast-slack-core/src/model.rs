@@ -191,6 +191,19 @@ impl UserProfile {
         }
     }
 
+    /// Stable, URL-versioned dynamic asset key (`remote/avatar/{id}/{hash8}`).
+    /// Changing the profile picture on Slack produces a new URL hash, automatically
+    /// busting both disk cache and GPUI's GPU image cache.
+    pub fn avatar_asset_key(&self) -> Option<String> {
+        let url = self.avatar_url.as_deref()?;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in url.as_bytes() {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(format!("remote/avatar/{}/{:08x}", self.id, h as u32))
+    }
+
     pub fn fallback(id: &str) -> Self {
         if id == "USLACK" {
             return Self {

@@ -752,6 +752,50 @@ impl SlackApp {
                                     )
                                 })
                         }),
+                    )
+                    // Account switching & Sign Out
+                    .child(div().my_1p5().h(px(1.0)).w_full().bg(t.border_subtle))
+                    .child(
+                        div()
+                            .id("prof-switch-account")
+                            .px_3()
+                            .py_1p5()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_auth_screen(true, window, cx);
+                            }))
+                            .child(mono_icon("icons/plus.svg", 14.0, t.text_secondary))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .text_color(t.text_primary)
+                                    .child("Switch account / Add workspace…"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("prof-sign-out")
+                            .px_3()
+                            .py_1p5()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0xCD255326)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sign_out(cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(0xF87171))
+                                    .child(format!("Sign out of {}", self.active_workspace().name)),
+                            ),
                     ),
             )
     }

@@ -1,9 +1,9 @@
 use crate::app::{EmojiPickerTarget, RightPane, SlackApp};
 use crate::autocomplete::render_autocomplete_popup;
-use crate::components::{icon_btn, mono_icon};
+use crate::components::{icon_btn, mono_icon, user_avatar};
 use crate::search_pane::{SearchPaneCallbacks, SearchPaneState, render_search_pane};
-use fast_slack_core::ChannelKind;
-use gpui::{Context, Focusable, FontWeight, div, prelude::*, px, rgb, rgba};
+use fast_slack_core::{ChannelKind, UserProfile};
+use gpui::{ClipboardItem, Context, Focusable, FontWeight, div, prelude::*, px, rgb, rgba};
 use std::rc::Rc;
 
 impl SlackApp {
@@ -25,8 +25,11 @@ impl SlackApp {
         let title = match &self.right_pane {
             RightPane::Thread(_) => "Thread",
             RightPane::Canvas => "Notes",
+            RightPane::Profile(_) => "Profile",
             RightPane::Search | RightPane::None => "",
         };
+        let show_channel_subtitle =
+            matches!(self.right_pane, RightPane::Thread(_) | RightPane::Canvas);
 
         div()
             .w(px(400.0)) // Slack Desktop right pane default width
@@ -60,19 +63,24 @@ impl SlackApp {
                                     .text_color(t.text_primary)
                                     .child(title),
                             )
-                            .when_some(self.active_channel(), |d, c| {
-                                let subtitle = match c.kind {
-                                    ChannelKind::Public => format!("#{}", c.name),
-                                    ChannelKind::Private => format!("🔒 {}", c.name),
-                                    ChannelKind::Dm => c.name.clone(),
-                                };
-                                d.child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .text_color(t.text_muted)
-                                        .child(subtitle),
-                                )
-                            }),
+                            .when_some(
+                                show_channel_subtitle
+                                    .then(|| self.active_channel())
+                                    .flatten(),
+                                |d, c| {
+                                    let subtitle = match c.kind {
+                                        ChannelKind::Public => format!("#{}", c.name),
+                                        ChannelKind::Private => format!("🔒 {}", c.name),
+                                        ChannelKind::Dm => c.name.clone(),
+                                    };
+                                    d.child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(t.text_muted)
+                                            .child(subtitle),
+                                    )
+                                },
+                            ),
                     )
                     .child(
                         icon_btn(
@@ -97,6 +105,9 @@ impl SlackApp {
                     self.render_thread_pane(parent_id, cx).into_any_element()
                 }
                 RightPane::Canvas => self.render_canvas_pane(cx).into_any_element(),
+                RightPane::Profile(user_id) => {
+                    self.render_profile_pane(user_id, cx).into_any_element()
+                }
                 RightPane::Search | RightPane::None => div().into_any_element(),
             })
             .into_any_element()
@@ -582,6 +593,269 @@ impl SlackApp {
                                 }
                             }))
                             .child("Add"),
+                    ),
+            )
+    }
+
+    /// Slack-authentic User Profile side panel opened by clicking any `@mention` or message author.
+    fn render_profile_pane(&self, user_id: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let profile = self
+            .users
+            .get(user_id)
+            .cloned()
+            .unwrap_or_else(|| UserProfile::fallback(user_id));
+        let is_me = profile.id == self.current_user_id;
+        let dm_uid = profile.id.clone();
+        let copy_uid = profile.id.clone();
+        let local_time = chrono::Local::now().format("%-I:%M %p local time").to_string();
+
+        div()
+            .id("profile-pane-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_4()
+            // Large centered Slack profile photo
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .pt_1()
+                    .child(user_avatar(
+                        &profile.id,
+                        profile.initials.clone(),
+                        profile.avatar_color,
+                        180.0,
+                        12.0,
+                        54.0,
+                    )),
+            )
+            // Name, title, presence & custom status
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(20.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.text_primary)
+                                    .child(if is_me {
+                                        format!("{} (you)", profile.name)
+                                    } else {
+                                        profile.name.clone()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .size(px(10.0))
+                                    .rounded_full()
+                                    .bg(if profile.online {
+                                        t.presence_green
+                                    } else {
+                                        rgba(0x00000000).into()
+                                    })
+                                    .border_2()
+                                    .border_color(if profile.online {
+                                        t.presence_green
+                                    } else {
+                                        t.text_muted
+                                    }),
+                            ),
+                    )
+                    .when(
+                        !profile.title.is_empty() && profile.title != "Workspace Member",
+                        |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .text_color(t.text_secondary)
+                                    .child(profile.title.clone()),
+                            )
+                        },
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(13.0))
+                            .text_color(t.text_muted)
+                            .child(if profile.online { "Active" } else { "Away" })
+                            .child("·")
+                            .child(local_time),
+                    )
+                    .when(!profile.status_text.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt_1()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(px(6.0))
+                                .bg(t.surface_bg)
+                                .border_1()
+                                .border_color(t.border_subtle)
+                                .text_size(px(13.0))
+                                .text_color(t.text_primary)
+                                .child(format!("{} {}", profile.status_emoji, profile.status_text)),
+                        )
+                    }),
+            )
+            // Action buttons (Message / Set status + Copy member ID)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("profile-pane-message-btn")
+                            .flex_1()
+                            .h(px(34.0))
+                            .rounded(px(6.0))
+                            .bg(t.surface_bg)
+                            .border_1()
+                            .border_color(t.border)
+                            .hover(|s| s.bg(t.surface_hover))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_dm_with_user(dm_uid.clone(), cx);
+                            }))
+                            .child(mono_icon("icons/dms.svg", 14.0, t.text_primary))
+                            .child("Message"),
+                    )
+                    .when(is_me, |d| {
+                        d.child(
+                            div()
+                                .id("profile-pane-status-btn")
+                                .h(px(34.0))
+                                .px_3()
+                                .rounded(px(6.0))
+                                .bg(t.surface_bg)
+                                .border_1()
+                                .border_color(t.border)
+                                .hover(|s| s.bg(t.surface_hover))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_primary)
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_status_modal(window, cx);
+                                }))
+                                .child("Set status"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("profile-pane-copy-id")
+                            .h(px(34.0))
+                            .px_3()
+                            .rounded(px(6.0))
+                            .bg(t.surface_bg)
+                            .border_1()
+                            .border_color(t.border)
+                            .hover(|s| s.bg(t.surface_hover))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_uid.clone()));
+                                this.set_notice("Member ID copied", cx);
+                            }))
+                            .child("Copy ID"),
+                    ),
+            )
+            // Divider + Contact & details section
+            .child(div().h(px(1.0)).w_full().bg(t.border_subtle))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_primary)
+                            .child("Contact & details"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.text_muted)
+                                    .child("Display name"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .text_color(t.text_primary)
+                                    .child(profile.name.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.text_muted)
+                                    .child("Handle"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .text_color(t.link_blue)
+                                    .child(format!("@{}", profile.handle)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.text_muted)
+                                    .child("Member ID"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(t.text_secondary)
+                                    .child(profile.id.clone()),
+                            ),
                     ),
             )
     }

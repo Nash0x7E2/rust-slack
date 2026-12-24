@@ -1,4 +1,4 @@
-use crate::assets::has_dynamic_asset;
+use crate::assets::resolve_avatar_asset_key;
 use gpui::{
     Div, ElementId, FontWeight, Hsla, ObjectFit, SharedString, Stateful, Svg, div, img,
     prelude::*, px, rgb, svg,
@@ -41,9 +41,8 @@ pub fn user_avatar(
     radius_px: f32,
     font_px: f32,
 ) -> Div {
-    let remote_key = format!("remote/avatar/{user_id}");
     let asset_path: Option<SharedString> =
-        has_dynamic_asset(&remote_key).then(|| SharedString::from(remote_key));
+        resolve_avatar_asset_key(user_id).map(SharedString::from);
 
     if let Some(path) = asset_path {
         div()

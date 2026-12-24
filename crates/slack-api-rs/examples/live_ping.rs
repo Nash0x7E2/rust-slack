@@ -172,7 +172,9 @@ async fn main() -> Result<()> {
             } => {
                 println!("<<< [LEAVE] {user_id} <- {channel_id}");
             }
-            SlackSocketEvent::Hello { .. } | SlackSocketEvent::Disconnect { .. } => {}
+            SlackSocketEvent::Hello { .. }
+            | SlackSocketEvent::Disconnect { .. }
+            | SlackSocketEvent::UserChanged { .. } => {}
         }
     }
     Ok(())

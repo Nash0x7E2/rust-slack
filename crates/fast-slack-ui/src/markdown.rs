@@ -3,8 +3,9 @@ use crate::theme::SlackTheme;
 use fast_slack_core::{
     ResolvedEmoji, SlackChannel, UserProfile, expand_shortcodes_in_text, resolve_shortcode,
 };
-use gpui::{AnyElement, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px};
+use gpui::{AnyElement, App, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Inline Slack Markdown / `mrkdwn` token produced by [`parse_inline_spans`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,15 +16,21 @@ pub enum MdSpan {
     Strike(String),
     Code(String),
     Mention(String),
+    UserMention { user_id: String, label: String },
+    ChannelMention { channel_id: String, label: String },
     Link { url: String, label: String },
     CustomEmoji { name: String, asset_key: String },
 }
 
-/// Lookup tables for resolving Slack wire tokens (`<@U...>`, `<#C...>`, `:custom:`).
+pub type MentionClickCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Lookup tables and optional click handlers for resolving Slack wire tokens (`<@U...>`, `<#C...>`, `:custom:`).
 pub struct MrkdwnContext<'a> {
     pub users: &'a HashMap<String, UserProfile>,
     pub channels: &'a [SlackChannel],
     pub custom_emojis: &'a HashMap<String, String>,
+    pub on_user_mention: Option<MentionClickCallback>,
+    pub on_channel_mention: Option<MentionClickCallback>,
 }
 
 /// Render full Slack `mrkdwn` (fenced code blocks, blockquotes, `*bold*`/`**bold**`,
@@ -177,6 +184,50 @@ fn render_inline_line(
                     .child(s)
                     .into_any_element(),
             ),
+            MdSpan::UserMention { user_id, label } => {
+                let on_click = ctx.and_then(|c| c.on_user_mention.clone());
+                let uid = user_id.clone();
+                let mut el = div()
+                    .id(SharedString::from(format!("md-user-{idx}-{user_id}")))
+                    .mx(px(1.0))
+                    .px(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(t.mention_pill_bg)
+                    .text_color(t.link_blue)
+                    .child(label);
+                if let Some(cb) = on_click {
+                    el = el
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            cb(uid.clone(), window, cx);
+                        });
+                }
+                children.push(el.into_any_element());
+            }
+            MdSpan::ChannelMention { channel_id, label } => {
+                let on_click = ctx.and_then(|c| c.on_channel_mention.clone());
+                let cid = channel_id.clone();
+                let mut el = div()
+                    .id(SharedString::from(format!("md-chan-{idx}-{channel_id}")))
+                    .mx(px(1.0))
+                    .px(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(t.mention_pill_bg)
+                    .text_color(t.link_blue)
+                    .child(label);
+                if let Some(cb) = on_click {
+                    el = el
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            cb(cid.clone(), window, cx);
+                        });
+                }
+                children.push(el.into_any_element());
+            }
             MdSpan::Link { url, label } => {
                 let open_url = url.clone();
                 children.push(
@@ -404,7 +455,10 @@ fn emit_slack_angle_token(
             .map(|u| u.name.clone())
             .or_else(|| (!fallback.is_empty()).then(|| fallback.to_string()))
             .unwrap_or_else(|| uid.to_string());
-        out.push(MdSpan::Mention(format!("@{display}")));
+        out.push(MdSpan::UserMention {
+            user_id: uid.to_string(),
+            label: format!("@{display}"),
+        });
     } else if let Some(rest) = inner.strip_prefix('#') {
         let (cid, fallback) = rest.split_once('|').unwrap_or((rest, ""));
         let name = if !fallback.is_empty() {
@@ -414,7 +468,10 @@ fn emit_slack_angle_token(
                 .map(|ch| ch.name.clone())
                 .unwrap_or_else(|| cid.to_string())
         };
-        out.push(MdSpan::Mention(format!("#{name}")));
+        out.push(MdSpan::ChannelMention {
+            channel_id: cid.to_string(),
+            label: format!("#{name}"),
+        });
     } else if let Some(rest) = inner.strip_prefix('!') {
         let (cmd, label) = rest.split_once('|').unwrap_or((rest, ""));
         let display = if !label.is_empty() {
@@ -643,6 +700,8 @@ mod tests {
             users: &users,
             channels: &channels,
             custom_emojis: &custom,
+            on_user_mention: None,
+            on_channel_mention: None,
         };
 
         let spans = parse_slack_inline_spans(
@@ -653,9 +712,15 @@ mod tests {
             spans,
             vec![
                 MdSpan::Text("Hi ".into()),
-                MdSpan::Mention("@Nash".into()),
+                MdSpan::UserMention {
+                    user_id: "U0123".into(),
+                    label: "@Nash".into(),
+                },
                 MdSpan::Text(" in ".into()),
-                MdSpan::Mention("#rust-lab".into()),
+                MdSpan::ChannelMention {
+                    channel_id: "C999".into(),
+                    label: "#rust-lab".into(),
+                },
                 MdSpan::Text(" & ".into()),
                 MdSpan::Link {
                     url: "https://slack.com".into(),

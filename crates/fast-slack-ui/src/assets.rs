@@ -1,16 +1,50 @@
 use fast_slack_core::BoundedAssetCache;
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 fn dynamic_assets() -> &'static BoundedAssetCache {
     static STORE: OnceLock<BoundedAssetCache> = OnceLock::new();
     STORE.get_or_init(BoundedAssetCache::new_default)
 }
 
+fn avatar_key_registry() -> &'static RwLock<HashMap<String, String>> {
+    static REG: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    REG.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Record the latest URL-versioned avatar asset key (`remote/avatar/{uid}/{hash8}`) for a user
+/// so `user_avatar(user_id, ...)` immediately picks up updated Slack profile pictures without
+/// hitting a stale GPUI GPU image cache entry.
+pub fn register_avatar_alias(user_id: &str, asset_key: String) {
+    if let Ok(mut reg) = avatar_key_registry().write() {
+        reg.insert(user_id.to_string(), asset_key);
+    }
+}
+
+/// Resolve the active dynamic asset key for a user's avatar, returning the URL-versioned key
+/// when cached (falling back to the legacy `remote/avatar/{uid}` key).
+pub fn resolve_avatar_asset_key(user_id: &str) -> Option<String> {
+    if let Ok(reg) = avatar_key_registry().read()
+        && let Some(versioned) = reg.get(user_id)
+        && dynamic_assets().contains(versioned)
+    {
+        return Some(versioned.clone());
+    }
+    let legacy = format!("remote/avatar/{user_id}");
+    dynamic_assets().contains(&legacy).then_some(legacy)
+}
+
 /// Register a downloaded remote avatar, image thumbnail, or custom workspace emoji
 /// into the bounded 8 MiB RAM LRU + 64 MiB disk cache.
 pub fn register_dynamic_asset(key: String, bytes: Vec<u8>) {
+    if let Some(rest) = key.strip_prefix("remote/avatar/")
+        && let Some((uid, _hash)) = rest.split_once('/')
+        && !uid.is_empty()
+    {
+        register_avatar_alias(uid, key.clone());
+    }
     dynamic_assets().put(key, bytes);
 }
 

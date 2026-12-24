@@ -167,6 +167,10 @@ pub enum BackendCommand {
     SetNotificationsMuted {
         muted: bool,
     },
+    SignOut,
+    RefreshUserProfile {
+        user_id: String,
+    },
 }
 
 impl fmt::Debug for BackendCommand {
@@ -399,6 +403,11 @@ impl fmt::Debug for BackendCommand {
                 .debug_struct("SetNotificationsMuted")
                 .field("muted", muted)
                 .finish(),
+            Self::SignOut => f.write_str("SignOut"),
+            Self::RefreshUserProfile { user_id } => f
+                .debug_struct("RefreshUserProfile")
+                .field("user_id", user_id)
+                .finish(),
         }
     }
 }
@@ -453,6 +462,7 @@ pub enum BackendUpdate {
         user_id: String,
         online: bool,
     },
+    UserProfileUpdated(UserProfile),
     CustomEmojisLoaded(HashMap<String, String>),
     RemoteAssetLoaded {
         key: String,
@@ -612,6 +622,8 @@ enum SessionTarget {
         workspace_id: String,
         mode: Option<SlackTokenMode>,
     },
+    /// User explicitly clicked Sign Out — wait on onboarding screen without auto-loading `.slack/creds.env`.
+    SignedOut,
 }
 
 #[derive(Debug, Clone)]
@@ -728,6 +740,18 @@ async fn run_slack_session(
     let _ = update_tx
         .send(BackendUpdate::WorkspaceAccountsUpdated(accounts.clone()))
         .await;
+
+    if matches!(target, SessionTarget::SignedOut) {
+        let _ = update_tx
+            .send(BackendUpdate::ConnectionStatusChanged(
+                ConnectionStatus::Offline { queued: 0 },
+            ))
+            .await;
+        let _ = update_tx
+            .send(BackendUpdate::AuthRequired { reason: None })
+            .await;
+        return wait_for_auth_or_session_change(ctx, None, cmd_rx, update_tx).await;
+    }
 
     // 2. Cold-start SQLite hydration BEFORE network auth so UI renders cached data in <50ms.
     let preferred_ws_id = resolve_hydration_workspace_id(ctx, &target, &accounts);
@@ -950,8 +974,10 @@ async fn run_slack_session(
                     bot_user_ids.insert(u.id.clone());
                 }
                 let profile = UserProfile::from_slack(u);
-                if let Some(url) = profile.avatar_url.clone() {
-                    avatar_jobs.push((u.id.clone(), url));
+                if let (Some(url), Some(asset_key)) =
+                    (profile.avatar_url.clone(), profile.avatar_asset_key())
+                {
+                    avatar_jobs.push((asset_key, url));
                 }
                 if !u.deleted && !u.is_bot && u.id != "USLACKBOT" {
                     presence_ids.push(u.id.clone());
@@ -963,14 +989,14 @@ async fn run_slack_session(
             let avatar_tx = update_tx.clone();
             let avatar_shutdown = session_shutdown_rx.clone();
             tokio::spawn(async move {
-                for (uid, url) in avatar_jobs.into_iter().take(40) {
+                for (asset_key, url) in avatar_jobs.into_iter().take(40) {
                     if *avatar_shutdown.borrow() {
                         break;
                     }
                     if let Ok(bytes) = avatar_client.download_bytes(&url, false).await {
                         let _ = avatar_tx
                             .send(BackendUpdate::RemoteAssetLoaded {
-                                key: format!("remote/avatar/{uid}"),
+                                key: asset_key,
                                 bytes,
                             })
                             .await;
@@ -2675,6 +2701,53 @@ async fn run_slack_session(
                             }
                         });
                     }
+                    BackendCommand::SignOut => {
+                        if let Some(ref ws_store) = ctx.workspace_store {
+                            let _ = ws_store.remove_account(&workspace_id);
+                        }
+                        let updated_accounts = ctx.load_accounts();
+                        let _ = update_tx
+                            .send(BackendUpdate::WorkspaceAccountsUpdated(updated_accounts))
+                            .await;
+                        ctx.notifier.set_dock_badge(0);
+                        cleanup_session(&client, &session_shutdown_tx, &ws_fwd_handle);
+                        return Some(SessionTarget::SignedOut);
+                    }
+                    BackendCommand::RefreshUserProfile { user_id } => {
+                        if user_id.is_empty() || user_id == "USLACK" || user_id == "USLACKBOT" {
+                            continue;
+                        }
+                        let c = client.clone();
+                        let tx = update_tx.clone();
+                        let ctx_clone = ctx.clone();
+                        let ws_id = workspace_id.clone();
+                        tokio::spawn(async move {
+                            if let Ok(api_user) = c.get_user_info(&user_id).await {
+                                let mut profile = UserProfile::from_slack(&api_user);
+                                if let Ok(online) = c.get_user_presence(&user_id).await {
+                                    profile.online = online;
+                                }
+                                let _ = ctx_clone.with_store(|s| {
+                                    s.upsert_users(&ws_id, std::iter::once(&profile))
+                                });
+                                let avatar_job = profile
+                                    .avatar_url
+                                    .clone()
+                                    .zip(profile.avatar_asset_key());
+                                let _ = tx.send(BackendUpdate::UserProfileUpdated(profile)).await;
+                                if let Some((url, asset_key)) = avatar_job
+                                    && let Ok(bytes) = c.download_bytes(&url, false).await
+                                {
+                                    let _ = tx
+                                        .send(BackendUpdate::RemoteAssetLoaded {
+                                            key: asset_key,
+                                            bytes,
+                                        })
+                                        .await;
+                                }
+                            }
+                        });
+                    }
                 }
             }
             maybe_ev = ws_fwd_rx.recv() => {
@@ -2959,6 +3032,35 @@ async fn run_slack_session(
                                 .await;
                         }
                     }
+                    SlackSocketEvent::UserChanged { user } => {
+                        let mut profile = UserProfile::from_slack(&user);
+                        if let Some(existing) = users_cache.get(&profile.id) {
+                            profile.online = existing.online;
+                        }
+                        Arc::make_mut(&mut users_cache).insert(profile.id.clone(), profile.clone());
+                        let _ = ctx.with_store(|s| {
+                            s.upsert_users(&workspace_id, std::iter::once(&profile))
+                        });
+                        let avatar_job =
+                            profile.avatar_url.clone().zip(profile.avatar_asset_key());
+                        let _ = update_tx
+                            .send(BackendUpdate::UserProfileUpdated(profile))
+                            .await;
+                        if let Some((url, asset_key)) = avatar_job {
+                            let c = client.clone();
+                            let tx = update_tx.clone();
+                            tokio::spawn(async move {
+                                if let Ok(bytes) = c.download_bytes(&url, false).await {
+                                    let _ = tx
+                                        .send(BackendUpdate::RemoteAssetLoaded {
+                                            key: asset_key,
+                                            bytes,
+                                        })
+                                        .await;
+                                }
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -3076,6 +3178,18 @@ async fn run_offline_session(
                         {
                             return Some(next);
                         }
+                    }
+                    BackendCommand::SignOut => {
+                        if let Some(ws_id) = workspace_id
+                            && let Some(ref ws_store) = ctx.workspace_store
+                        {
+                            let _ = ws_store.remove_account(ws_id);
+                        }
+                        let updated_accounts = ctx.load_accounts();
+                        let _ = update_tx
+                            .send(BackendUpdate::WorkspaceAccountsUpdated(updated_accounts))
+                            .await;
+                        return Some(SessionTarget::SignedOut);
                     }
                     BackendCommand::SendMessage {
                         channel_id,
@@ -3313,6 +3427,7 @@ fn resolve_credentials(
             let fallback_mode = mode.unwrap_or(SlackTokenMode::Auto);
             Ok(SlackCredentials::load(fallback_mode, ctx.trace_wire).ok())
         }
+        SessionTarget::SignedOut => Ok(None),
         SessionTarget::Default { mode } => {
             if let Some(ref store) = ctx.workspace_store {
                 for acct in accounts {

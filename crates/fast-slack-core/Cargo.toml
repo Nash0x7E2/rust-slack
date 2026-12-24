@@ -7,10 +7,12 @@ edition.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
+emojis.workspace = true
 fast-slack-huddle = { path = "../fast-slack-huddle" }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+slack-api-rs = { path = "../slack-api-rs" }
 stream-chat-rs = { path = "../stream-chat-rs" }
 tokio.workspace = true
 tracing.workspace = true

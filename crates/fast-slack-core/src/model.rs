@@ -1,6 +1,9 @@
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use slack_api_rs::{
+    AuthTestResponse, SlackApiMessage, SlackConversation, SlackUser, slack_ts_to_rfc3339,
+};
 use std::collections::HashMap;
 use stream_chat_rs::{ChannelResponse, Message, User};
 
@@ -31,6 +34,32 @@ impl WorkspaceInfo {
                 accent_hex: 0xB84A24,
             },
         ]
+    }
+
+    pub fn from_slack(auth: &AuthTestResponse) -> Self {
+        let name = if auth.team.is_empty() {
+            "Slack Workspace".to_string()
+        } else {
+            auth.team.clone()
+        };
+        let domain = auth
+            .url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string();
+        let id = if auth.team_id.is_empty() {
+            "slack-workspace".to_string()
+        } else {
+            auth.team_id.clone()
+        };
+        Self {
+            short_name: compute_initials(&name),
+            accent_hex: stable_avatar_color(&id),
+            id,
+            name,
+            domain,
+        }
     }
 }
 
@@ -107,6 +136,7 @@ pub struct UserProfile {
     pub status_emoji: String,
     pub status_text: String,
     pub avatar_color: u32,
+    pub avatar_url: Option<String>,
     pub initials: String,
     pub online: bool,
 }
@@ -138,8 +168,45 @@ impl UserProfile {
             status_emoji: user.custom_str("status_emoji").unwrap_or("").to_string(),
             status_text: user.custom_str("status_text").unwrap_or("").to_string(),
             avatar_color,
+            avatar_url: None,
             initials,
             online,
+        }
+    }
+
+    pub fn from_slack(user: &SlackUser) -> Self {
+        let name = user.display_name().to_string();
+        let avatar_color = user
+            .color
+            .as_deref()
+            .and_then(parse_hex_color)
+            .unwrap_or_else(|| stable_avatar_color(&user.id));
+        let title = if !user.profile.title.is_empty() {
+            user.profile.title.clone()
+        } else if user.is_bot {
+            "Slack App".into()
+        } else {
+            "Workspace Member".into()
+        };
+        Self {
+            id: user.id.clone(),
+            initials: compute_initials(&name),
+            name,
+            handle: if user.name.is_empty() {
+                user.id.clone()
+            } else {
+                user.name.clone()
+            },
+            title,
+            status_emoji: user.profile.status_emoji.clone(),
+            status_text: user.profile.status_text.clone(),
+            avatar_color,
+            avatar_url: user
+                .profile
+                .image_72
+                .clone()
+                .filter(|s| s.starts_with("http")),
+            online: true,
         }
     }
 
@@ -152,6 +219,7 @@ impl UserProfile {
             status_emoji: String::new(),
             status_text: String::new(),
             avatar_color: stable_avatar_color(id),
+            avatar_url: None,
             initials: compute_initials(id),
             online: false,
         }
@@ -163,6 +231,15 @@ pub struct MessageReaction {
     pub kind: String,
     pub count: u32,
     pub reacted_by_me: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MessageAttachment {
+    pub id: String,
+    pub name: String,
+    pub mimetype: String,
+    pub size: u64,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -180,6 +257,8 @@ pub struct SlackMessage {
     pub parent_id: Option<String>,
     pub reply_count: u32,
     pub reactions: Vec<MessageReaction>,
+    pub files: Vec<MessageAttachment>,
+    pub edited: bool,
     pub pending: bool,
 }
 
@@ -253,6 +332,89 @@ impl SlackMessage {
             parent_id: msg.parent_id.clone(),
             reply_count: msg.reply_count,
             reactions,
+            files: Vec::new(),
+            edited: false,
+            pending: false,
+        }
+    }
+
+    pub fn from_slack(
+        msg: &SlackApiMessage,
+        channel_id: &str,
+        current_user_id: &str,
+        self_bot_id: Option<&str>,
+        users: &HashMap<String, UserProfile>,
+    ) -> Self {
+        let user_id = if let Some(u) = &msg.user {
+            u.clone()
+        } else if self_bot_id.is_some() && msg.bot_id.as_deref() == self_bot_id {
+            current_user_id.to_string()
+        } else {
+            msg.author_id()
+        };
+
+        let (author_name, author_initials, author_color) = if let Some(p) = users.get(&user_id) {
+            (p.name.clone(), p.initials.clone(), p.avatar_color)
+        } else if let Some(uname) = msg.username.as_deref().filter(|s| !s.is_empty()) {
+            (
+                uname.to_string(),
+                compute_initials(uname),
+                stable_avatar_color(&user_id),
+            )
+        } else {
+            let p = UserProfile::fallback(&user_id);
+            (p.name, p.initials, p.avatar_color)
+        };
+
+        let ts_iso = slack_ts_to_rfc3339(&msg.ts);
+        let (display_time, date_label) = format_timestamp(&ts_iso);
+
+        let mut reactions: Vec<MessageReaction> = msg
+            .reactions
+            .iter()
+            .filter(|r| r.count > 0)
+            .map(|r| MessageReaction {
+                kind: r.name.clone(),
+                count: r.count,
+                reacted_by_me: r.users.iter().any(|u| u == current_user_id),
+            })
+            .collect();
+        reactions.sort_by(|a, b| a.kind.cmp(&b.kind));
+
+        let files: Vec<MessageAttachment> = msg
+            .files
+            .iter()
+            .map(|f| MessageAttachment {
+                id: f.id.clone(),
+                name: if !f.title.is_empty() {
+                    f.title.clone()
+                } else if !f.name.is_empty() {
+                    f.name.clone()
+                } else {
+                    "attachment".into()
+                },
+                mimetype: f.mimetype.clone(),
+                size: f.size,
+                url: f.permalink.clone().or_else(|| f.url_private.clone()),
+            })
+            .collect();
+
+        Self {
+            id: msg.ts.clone(),
+            channel_id: channel_id.to_string(),
+            user_id,
+            author_name,
+            author_initials,
+            author_color,
+            text: msg.text.clone(),
+            timestamp_iso: ts_iso,
+            display_time,
+            date_label,
+            parent_id: msg.parent_ts().map(str::to_string),
+            reply_count: msg.reply_count,
+            reactions,
+            files,
+            edited: msg.edited.is_some(),
             pending: false,
         }
     }
@@ -268,6 +430,8 @@ pub struct SlackChannel {
     pub workspace_id: String,
     pub topic: String,
     pub starred: bool,
+    pub is_member: bool,
+    pub has_more_history: bool,
     pub unread_count: u32,
     pub member_ids: Vec<String>,
     pub messages: Vec<SlackMessage>,
@@ -363,12 +527,89 @@ impl SlackChannel {
             workspace_id,
             topic,
             starred,
+            is_member: true,
+            has_more_history: false,
             unread_count,
             member_ids,
             messages,
             threads: HashMap::new(),
             canvas,
             active_huddle_users,
+        }
+    }
+
+    pub fn from_slack(
+        conv: &SlackConversation,
+        workspace_id: &str,
+        current_user_id: &str,
+        self_bot_id: Option<&str>,
+        users: &HashMap<String, UserProfile>,
+        history: &[SlackApiMessage],
+    ) -> Self {
+        let kind = if conv.is_im || conv.is_mpim {
+            ChannelKind::Dm
+        } else if conv.is_private || conv.is_group {
+            ChannelKind::Private
+        } else {
+            ChannelKind::Public
+        };
+
+        let mut member_ids = Vec::new();
+        let name = if conv.is_im {
+            if let Some(peer_id) = &conv.user {
+                member_ids.push(current_user_id.to_string());
+                if peer_id != current_user_id {
+                    member_ids.push(peer_id.clone());
+                }
+                let peer_name = users
+                    .get(peer_id)
+                    .map(|u| u.name.clone())
+                    .unwrap_or_else(|| peer_id.clone());
+                if peer_id == current_user_id {
+                    format!("{peer_name} (you)")
+                } else {
+                    peer_name
+                }
+            } else if !conv.name.is_empty() {
+                conv.name.clone()
+            } else {
+                conv.id.clone()
+            }
+        } else if !conv.name.is_empty() {
+            conv.name.clone()
+        } else {
+            conv.id.clone()
+        };
+
+        let topic = if !conv.topic.value.is_empty() {
+            conv.topic.value.clone()
+        } else {
+            conv.purpose.value.clone()
+        };
+
+        let messages: Vec<SlackMessage> = history
+            .iter()
+            .filter(|m| m.parent_ts().is_none() && !m.ts.is_empty())
+            .map(|m| SlackMessage::from_slack(m, &conv.id, current_user_id, self_bot_id, users))
+            .collect();
+
+        Self {
+            id: conv.id.clone(),
+            cid: format!("slack:{}", conv.id),
+            channel_type: "slack".into(),
+            name: name.clone(),
+            kind,
+            workspace_id: workspace_id.to_string(),
+            topic,
+            starred: false,
+            is_member: conv.is_im || conv.is_mpim || conv.is_member,
+            has_more_history: false,
+            unread_count: conv.unread_count_display,
+            member_ids,
+            messages,
+            threads: HashMap::new(),
+            canvas: CanvasDoc::default_for(&name),
+            active_huddle_users: Vec::new(),
         }
     }
 
@@ -383,21 +624,8 @@ impl SlackChannel {
     }
 }
 
-pub fn reaction_emoji(kind: &str) -> &str {
-    match kind {
-        "rocket" => "🚀",
-        "fire" => "🔥",
-        "eyes" => "👀",
-        "100" => "💯",
-        "tada" => "🎉",
-        "thumbsup" | "+1" => "👍",
-        "heart" => "❤️",
-        "laugh" | "joy" => "😂",
-        "check" | "white_check_mark" => "✅",
-        "crab" => "🦀",
-        "zap" => "⚡",
-        _ => "✨",
-    }
+pub fn reaction_emoji(kind: &str) -> String {
+    crate::emoji::lookup_unicode_shortcode(kind).unwrap_or_else(|| format!(":{}:", kind.trim_matches(':')))
 }
 
 fn parse_hex_color(s: &str) -> Option<u32> {
@@ -556,6 +784,74 @@ mod tests {
         assert_eq!(reaction_emoji("check"), "✅");
         assert_eq!(reaction_emoji("white_check_mark"), "✅");
         assert_eq!(reaction_emoji("crab"), "🦀");
-        assert_eq!(reaction_emoji("unknown_custom"), "✨");
+        assert_eq!(reaction_emoji("unknown_custom"), ":unknown_custom:");
+    }
+
+    #[test]
+    fn slack_api_models_map_cleanly() {
+        use slack_api_rs::{
+            AuthTestResponse, ConversationTextField, SlackApiMessage, SlackApiReaction,
+            SlackConversation, SlackUser, SlackUserProfile,
+        };
+
+        let auth = AuthTestResponse {
+            ok: true,
+            error: None,
+            url: "https://my-test-ws.slack.com/".into(),
+            team: "Test Lab".into(),
+            user: "nash".into(),
+            team_id: "T0123".into(),
+            user_id: "U0123".into(),
+            bot_id: None,
+        };
+        let ws = WorkspaceInfo::from_slack(&auth);
+        assert_eq!(ws.id, "T0123");
+        assert_eq!(ws.name, "Test Lab");
+        assert_eq!(ws.short_name, "TL");
+        assert_eq!(ws.domain, "my-test-ws.slack.com");
+
+        let mut users = HashMap::new();
+        let u = SlackUser {
+            id: "U0123".into(),
+            name: "nash".into(),
+            real_name: "Nash Dev".into(),
+            is_bot: false,
+            deleted: false,
+            color: Some("1264a3".into()),
+            profile: SlackUserProfile {
+                display_name: "Nash".into(),
+                ..Default::default()
+            },
+        };
+        users.insert(u.id.clone(), UserProfile::from_slack(&u));
+
+        let conv = SlackConversation {
+            id: "D0999".into(),
+            is_im: true,
+            user: Some("U0123".into()),
+            topic: ConversationTextField {
+                value: "Self scratchpad".into(),
+            },
+            ..Default::default()
+        };
+        let hist = vec![SlackApiMessage {
+            msg_type: "message".into(),
+            ts: "1735060200.000300".into(),
+            user: Some("U0123".into()),
+            text: "Hello from Slack".into(),
+            reactions: vec![SlackApiReaction {
+                name: "rocket".into(),
+                count: 1,
+                users: vec!["U0123".into()],
+            }],
+            ..Default::default()
+        }];
+        let ch = SlackChannel::from_slack(&conv, "T0123", "U0123", None, &users, &hist);
+        assert_eq!(ch.kind, ChannelKind::Dm);
+        assert_eq!(ch.name, "Nash (you)");
+        assert_eq!(ch.messages.len(), 1);
+        assert_eq!(ch.messages[0].id, "1735060200.000300");
+        assert_eq!(ch.messages[0].reactions[0].kind, "rocket");
+        assert!(ch.messages[0].reactions[0].reacted_by_me);
     }
 }

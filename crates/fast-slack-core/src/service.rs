@@ -1,12 +1,25 @@
 use crate::model::*;
+use crate::slack_service::run_slack_backend_loop;
 use anyhow::Result;
 use fast_slack_huddle::{HuddleSession, HuddleSnapshot};
 use serde_json::json;
+pub use slack_api_rs::SlackTokenMode;
 use std::collections::HashMap;
 use std::time::Duration;
 use stream_chat_rs::{ChatEvent, StreamChatClient, StreamChatConfig, StreamCredentials};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
+
+#[derive(Debug, Clone)]
+pub enum BackendConfig {
+    Stream {
+        user_id: String,
+    },
+    Slack {
+        mode: SlackTokenMode,
+        trace_wire: bool,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub enum BackendCommand {
@@ -20,6 +33,28 @@ pub enum BackendCommand {
         channel_id: String,
         text: String,
         parent_id: Option<String>,
+    },
+    EditMessage {
+        channel_id: String,
+        message_id: String,
+        text: String,
+    },
+    DeleteMessage {
+        channel_id: String,
+        message_id: String,
+    },
+    LoadOlderMessages {
+        channel_id: String,
+    },
+    JoinChannel {
+        channel_id: String,
+    },
+    CreateChannel {
+        name: String,
+        is_private: bool,
+    },
+    OpenDm {
+        user_id: String,
     },
     ToggleReaction {
         channel_id: String,
@@ -54,9 +89,20 @@ pub enum BackendUpdate {
         user_id: String,
         connection_id: String,
     },
+    WorkspacesUpdated(Vec<WorkspaceInfo>),
     SyncedState {
         users: HashMap<String, UserProfile>,
         channels: Vec<SlackChannel>,
+    },
+    ChannelMessagesLoaded {
+        channel_id: String,
+        messages: Vec<SlackMessage>,
+        has_more: bool,
+    },
+    ChannelHistoryPrepended {
+        channel_id: String,
+        messages: Vec<SlackMessage>,
+        has_more: bool,
     },
     MessageReceived {
         channel_id: String,
@@ -65,6 +111,30 @@ pub enum BackendUpdate {
     MessageUpdated {
         channel_id: String,
         message: SlackMessage,
+    },
+    MessageDeleted {
+        channel_id: String,
+        message_id: String,
+    },
+    ReactionToggled {
+        channel_id: String,
+        message_id: String,
+        reaction: String,
+        user_id: String,
+        added: bool,
+    },
+    CustomEmojisLoaded(HashMap<String, String>),
+    RemoteAssetLoaded {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    ChannelUpserted(SlackChannel),
+    ChannelRenamed {
+        channel_id: String,
+        new_name: String,
+    },
+    ChannelJoined {
+        channel_id: String,
     },
     ThreadRepliesLoaded {
         channel_id: String,
@@ -108,6 +178,13 @@ impl BackendHandle {
 /// Spawn a dedicated multi-threaded Tokio runtime running the Stream Chat WS/REST
 /// client and Stream Video SFU Huddle manager, keeping the GPUI main thread 100% non-blocking.
 pub fn spawn_backend(initial_user_id: String) -> BackendHandle {
+    spawn_backend_with_config(BackendConfig::Stream {
+        user_id: initial_user_id,
+    })
+}
+
+/// Spawn the background Tokio backend configured for either Stream Chat or the real Slack API.
+pub fn spawn_backend_with_config(config: BackendConfig) -> BackendHandle {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<BackendCommand>();
     let (update_tx, update_rx) = async_channel::unbounded::<BackendUpdate>();
@@ -122,7 +199,14 @@ pub fn spawn_backend(initial_user_id: String) -> BackendHandle {
                 .expect("build tokio runtime");
 
             rt.block_on(async move {
-                run_backend_loop(initial_user_id, &mut cmd_rx, update_tx).await;
+                match config {
+                    BackendConfig::Stream { user_id } => {
+                        run_backend_loop(user_id, &mut cmd_rx, update_tx).await;
+                    }
+                    BackendConfig::Slack { mode, trace_wire } => {
+                        run_slack_backend_loop(mode, trace_wire, &mut cmd_rx, update_tx).await;
+                    }
+                }
             });
         })
         .expect("spawn backend thread");
@@ -349,6 +433,12 @@ async fn run_backend_loop(
                             let _ = update_tx.send(BackendUpdate::HuddleSnapshot(h.snapshot().await)).await;
                         }
                     }
+                    BackendCommand::EditMessage { .. }
+                    | BackendCommand::DeleteMessage { .. }
+                    | BackendCommand::LoadOlderMessages { .. }
+                    | BackendCommand::JoinChannel { .. }
+                    | BackendCommand::CreateChannel { .. }
+                    | BackendCommand::OpenDm { .. } => {}
                 }
             }
             maybe_join = huddle_join_rx.recv() => {

@@ -1,8 +1,8 @@
-# Rust Slack
+# Rust Slack (`experimental-slack-api`)
 
 ![Cold start comparison between Slack and Rust Slack](docs/assets/startup_comparison.gif)
 
-An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) with working real-time messaging and voice huddles. Built with [GPUI](https://www.gpui.rs/) on Metal, a custom Rust [Stream Chat](https://getstream.io/chat/) REST/WebSocket client, an experimental native **Slack Web API + Socket Mode** client (`slack-api-rs`), and [stream-video-rust](https://github.com/GetStream/stream-video-rust) + CoreAudio for huddles.
+An experiment to rebuild the macOS Slack desktop app in native Rust (zero Electron, zero WebViews) connected directly to the **real Slack Web API + Socket Mode** for live messaging, threads, reactions, full emoji support (all 1,850+ Unicode emojis, skin tones, custom workspace emojis), Slack `mrkdwn`, and message editing/deleting. Built with [GPUI](https://www.gpui.rs/) on Metal and a custom Rust Slack API client (`crates/slack-api-rs`).
 
 ## Benchmarks
 
@@ -24,40 +24,17 @@ Measured head-to-head against `/Applications/Slack.app` (v4.53.304) on an Apple 
 ### Prerequisites
 - macOS (Apple Silicon or Intel) with Xcode Command Line Tools
 - Rust toolchain (`rustup` / `cargo`)
-- **Stream backend (default):** A [Stream](https://getstream.io/) app (Chat + Video enabled) and optionally the [Stream CLI](https://github.com/GetStream/stream-cli) (`getstream`) + Python 3 for seeding sample data
-- **Slack API backend (experimental):** A free Slack workspace and a Slack App installed with Socket Mode enabled (see [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml))
+- A Slack workspace (a free test workspace works great)
 
-### 1. Configure Stream credentials
+### 1. Create a Slack App
 
-Either set environment variables:
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **From a manifest** → pick your workspace and paste [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml).
+2. Under **Basic Information → App-Level Tokens**, click **Generate Token and Scopes**, add `connections:write`, and copy the `xapp-...` token.
+3. Under **OAuth & Permissions**, click **Install to Workspace** and copy the **User OAuth Token** (`xoxp-...`) and/or **Bot User OAuth Token** (`xoxb-...`).
 
-```bash
-export STREAM_API_KEY="your_api_key"
-export STREAM_API_SECRET="your_api_secret"
-```
+### 2. Configure Slack credentials
 
-Or link a Stream app via the Stream CLI, which writes `.stream/creds.yaml` (gitignored):
-
-```bash
-getstream init
-```
-
-### 2. Seed sample channels and messages (optional)
-
-```bash
-python3 tools/seed/seed_workspace.py
-```
-
-This creates sample users (`neevash`, `deven`, plus team members), public/private channels, direct messages, reactions, threads, and Canvas docs in your configured Stream app.
-
-### 3. Configure Slack API credentials (experimental)
-
-To connect directly to a real Slack workspace alongside `/Applications/Slack.app`:
-
-1. Create a Slack App at [api.slack.com/apps](https://api.slack.com/apps) → **From a manifest** using [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml).
-2. Under **Basic Information → App-Level Tokens**, generate a token with the `connections:write` scope (`xapp-...`).
-3. Under **OAuth & Permissions**, install the app to your workspace and copy the **User OAuth Token** (`xoxp-...`) and/or **Bot User OAuth Token** (`xoxb-...`).
-4. Save them in `.slack/creds.env` (gitignored) or export them as environment variables:
+Save them in `.slack/creds.env` (gitignored):
 
 ```bash
 mkdir -p .slack
@@ -68,40 +45,27 @@ SLACK_BOT_TOKEN="xoxb-..."
 EOF
 ```
 
-See [`docs/adr/0004-slack-api-protocol.md`](docs/adr/0004-slack-api-protocol.md) for the wire protocol details.
+Or export the same variables in your shell. See [`docs/adr/0004-slack-api-protocol.md`](docs/adr/0004-slack-api-protocol.md) for the full Web API + Socket Mode wire protocol.
 
 ## Running
 
-Build and run a single client:
+Build and launch against your Slack workspace:
 
 ```bash
 cargo build --release --bin fast_slack
-./target/release/fast_slack --profile neevash
+./target/release/fast_slack
 ```
 
-Run two clients side-by-side to test live messaging, typing indicators, Canvas sync, and voice huddles:
+Useful flags:
 
 ```bash
-./tools/launch_two_clients.sh
-```
+# Log every live Slack HTTP request/response & Socket Mode WSS frame (tokens redacted)
+./target/release/fast_slack --trace-wire
 
-Or launch them manually with custom profiles and window positions:
+# Force Bot identity (xoxb-) for 2-sided Bot <-> You testing in a single-user workspace
+./target/release/fast_slack --as-bot --left
 
-```bash
-./target/release/fast_slack --profile neevash --left &
-./target/release/fast_slack --profile deven --right &
-```
-
-Run against a real Slack workspace (experimental Slack Web API + Socket Mode backend):
-
-```bash
-# Post and read as your Slack user account
-./target/release/fast_slack --slack-as-user --trace-wire
-
-# Or post as the Slack App bot (useful for 2-sided Bot <-> You testing in a single-user workspace)
-./target/release/fast_slack --slack-as-bot --trace-wire
-
-# Standalone CLI send/receive + live wire-traffic inspector
+# Standalone CLI send/receive + wire-traffic inspector
 cargo run -p slack-api-rs --example live_ping -- --as-user --channel general --send "Hello from Rust Slack!"
 ```
 

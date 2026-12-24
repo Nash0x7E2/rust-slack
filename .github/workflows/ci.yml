@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, experimental-slack-api]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-lint-test:
+    name: Clippy & Tests (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Static analysis (clippy)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --workspace
+
+      - name: Release build & zero-WebKit linkage check
+        run: |
+          cargo build --release --bin fast_slack
+          if otool -L target/release/fast_slack | grep -iE 'webkit|javascriptcore|electron|chromium|cef'; then
+            echo "Unexpected WebView/JS runtime linkage detected!"
+            exit 1
+          fi

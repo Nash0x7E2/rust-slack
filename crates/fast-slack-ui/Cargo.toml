@@ -12,3 +12,6 @@ chrono.workspace = true
 fast-slack-core = { path = "../fast-slack-core" }
 gpui.workspace = true
 tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

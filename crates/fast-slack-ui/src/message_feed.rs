@@ -1123,7 +1123,7 @@ impl SlackApp {
                     .child(self.hover_react_btn(&mid, "eyes", "👀", reacted("eyes"), cx))
                     .child(self.hover_react_btn(&mid, "rocket", "🚀", reacted("rocket"), cx))
                     .child({
-                        let picker_ch = ch_id.clone();
+                        let picker_ch = ch_id;
                         let picker_mid = mid.clone();
                         icon_btn(
                             SharedString::from(format!("hact-{mid}-smile")),

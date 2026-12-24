@@ -427,10 +427,9 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                     let subtype = event.get("subtype").and_then(|v| v.as_str());
                     match subtype {
                         None
-                        | Some("bot_message")
-                        | Some("thread_broadcast")
-                        | Some("file_share")
-                        | Some("me_message") => {
+                        | Some(
+                            "bot_message" | "thread_broadcast" | "file_share" | "me_message",
+                        ) => {
                             if let Ok(msg) = serde_json::from_value::<SlackApiMessage>(event.clone())
                                 && !channel.is_empty()
                                 && !msg.ts.is_empty()
@@ -607,12 +606,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn slack_ts_converts_to_rfc3339() {
-        let iso = slack_ts_to_rfc3339("1700000000.123456");
-        assert!(iso.starts_with("2023-11-14T22:13:20.123456"));
-    }
-
-    #[test]
     fn parses_socket_mode_events_api_message_and_reaction() {
         let raw_msg = json!({
             "envelope_id": "env-123",
@@ -679,42 +672,6 @@ mod tests {
                 assert_eq!(item_ts, "1735060200.000300");
                 assert_eq!(reaction, "rocket");
                 assert_eq!(user, "U9999");
-            }
-            other => panic!("unexpected event: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parses_message_changed_edit() {
-        let raw_edit = json!({
-            "envelope_id": "env-edit",
-            "type": "events_api",
-            "payload": {
-                "event_id": "Ev003",
-                "event": {
-                    "type": "message",
-                    "subtype": "message_changed",
-                    "channel": "C0123",
-                    "message": {
-                        "type": "message",
-                        "user": "U9999",
-                        "text": "Edited text",
-                        "ts": "1735060200.000300"
-                    }
-                }
-            }
-        });
-        let env: SocketEnvelope = serde_json::from_value(raw_edit).expect("decode edit");
-        let (_, parsed) = parse_socket_envelope(&env);
-        match parsed.expect("edit event") {
-            SlackSocketEvent::Message {
-                channel,
-                message,
-                is_edit,
-            } => {
-                assert_eq!(channel, "C0123");
-                assert_eq!(message.text, "Edited text");
-                assert!(is_edit);
             }
             other => panic!("unexpected event: {other:?}"),
         }

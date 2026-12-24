@@ -132,7 +132,7 @@ impl AutocompleteState {
         self.selected_index = 0;
     }
 
-    pub fn selected_replacement(&self, popup: &AutocompletePopup) -> Option<(usize, String)> {
+    pub fn selected_replacement(self, popup: &AutocompletePopup) -> Option<(usize, String)> {
         popup.replacement_at(self.selected_index)
     }
 }

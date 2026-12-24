@@ -1097,7 +1097,7 @@ mod tests {
         );
         ch.messages.push(root_msg.clone());
         ch.threads
-            .insert(root_msg.id.clone(), vec![reply_msg.clone()]);
+            .insert(root_msg.id, vec![reply_msg]);
 
         store.save_workspace(&ws).expect("save workspace");
         assert_eq!(

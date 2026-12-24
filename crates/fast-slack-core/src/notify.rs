@@ -283,6 +283,7 @@ fn run_osascript(script: &str) {
 fn run_osascript(_script: &str) {}
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 fn apply_macos_dock_badge(label: String) {
     use std::ffi::{CString, c_char, c_int, c_void};
 

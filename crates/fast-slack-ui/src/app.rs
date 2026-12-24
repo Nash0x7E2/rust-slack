@@ -5,7 +5,7 @@ use crate::activity_view::{
 use crate::assets::register_dynamic_asset;
 use crate::auth_screen::{
     AuthClickCallback, AuthScreenCallbacks, AuthScreenState, AuthStatus, AuthTab,
-    copy_manifest_to_clipboard, render_auth_screen,
+    copy_manifest_to_clipboard, friendly_auth_error, render_auth_screen,
 };
 use crate::autocomplete::{AutocompletePopup, AutocompleteState, detect_autocomplete};
 use crate::channel_details::{
@@ -751,17 +751,18 @@ impl SlackApp {
                 }
             }
             BackendUpdate::AuthRequired { reason } => {
-                let can_dismiss =
-                    !self.workspace_accounts.is_empty() && self.connection_id.is_some();
-                let theme = self.theme;
-                let screen = self.auth_screen.get_or_insert_with(|| {
-                    let s = AuthScreenState::new(can_dismiss, cx);
-                    s.sync_theme(theme, cx);
-                    s
-                });
-                screen.can_dismiss = can_dismiss;
+                let has_accounts = !self.workspace_accounts.is_empty();
+                let can_dismiss = has_accounts && self.connection_id.is_some();
+                let screen = self.ensure_auth_screen(can_dismiss, cx);
+                // On clean first-run (no configured workspaces yet), show a friendly welcome instead
+                // of a red error banner; display actionable hints on real auth failures.
                 screen.status = match reason {
-                    Some(msg) if !msg.is_empty() => AuthStatus::Error(msg),
+                    Some(msg)
+                        if !msg.is_empty()
+                            && (has_accounts || !msg.to_ascii_lowercase().contains("missing")) =>
+                    {
+                        AuthStatus::Error(friendly_auth_error(&msg))
+                    }
                     _ => AuthStatus::Idle,
                 };
                 self.auth_screen_open = true;
@@ -1187,7 +1188,7 @@ impl SlackApp {
                     && let Some(screen) = &mut self.auth_screen
                     && screen.status.is_busy()
                 {
-                    screen.status = AuthStatus::Error(err.clone());
+                    screen.status = AuthStatus::Error(friendly_auth_error(&err));
                 }
                 if self.search_loading {
                     self.search_loading = false;
@@ -1303,16 +1304,54 @@ impl SlackApp {
         cx.notify();
     }
 
+    fn ensure_auth_screen(
+        &mut self,
+        can_dismiss: bool,
+        cx: &mut Context<Self>,
+    ) -> &mut AuthScreenState {
+        let theme = self.theme;
+        if self.auth_screen.is_none() {
+            let screen = AuthScreenState::new(can_dismiss, cx);
+            screen.sync_theme(theme, cx);
+            for input in [
+                &screen.app_token_input,
+                &screen.user_token_input,
+                &screen.bot_token_input,
+            ] {
+                cx.subscribe(input, |this: &mut Self, _, ev: &TextInputEvent, cx| match ev {
+                    TextInputEvent::Submitted(_) => this.submit_quick_token_auth(cx),
+                    TextInputEvent::Escape => this.close_auth_screen(cx),
+                    TextInputEvent::Changed => cx.notify(),
+                    _ => {}
+                })
+                .detach();
+            }
+            for input in [
+                &screen.oauth_client_id_input,
+                &screen.oauth_client_secret_input,
+                &screen.oauth_app_token_input,
+            ] {
+                cx.subscribe(input, |this: &mut Self, _, ev: &TextInputEvent, cx| match ev {
+                    TextInputEvent::Submitted(_) => this.submit_oauth_auth(cx),
+                    TextInputEvent::Escape => this.close_auth_screen(cx),
+                    TextInputEvent::Changed => cx.notify(),
+                    _ => {}
+                })
+                .detach();
+            }
+            self.auth_screen = Some(screen);
+        }
+        let screen = self.auth_screen.as_mut().expect("auth screen initialized");
+        screen.can_dismiss = can_dismiss;
+        screen.sync_theme(theme, cx);
+        screen
+    }
+
     pub fn open_auth_screen(&mut self, can_dismiss: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace_menu_open = false;
         self.profile_menu_open = false;
-        let theme = self.theme;
-        let screen = self
-            .auth_screen
-            .get_or_insert_with(|| AuthScreenState::new(can_dismiss, cx));
-        screen.can_dismiss = can_dismiss;
+        let screen = self.ensure_auth_screen(can_dismiss, cx);
         screen.status = AuthStatus::Idle;
-        screen.sync_theme(theme, cx);
         let fh = screen.app_token_input.read(cx).focus_handle(cx);
         self.auth_screen_open = true;
         window.focus(&fh);
@@ -2603,6 +2642,7 @@ impl SlackApp {
 
     fn render_auth_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let screen = self.auth_screen.as_ref()?;
+        let quick_values = screen.quick_token_values(cx);
         let callbacks = AuthScreenCallbacks {
             on_select_quick_tab: Box::new(cx.listener(|this, _, window, cx| {
                 if let Some(screen) = &mut this.auth_screen {
@@ -2627,6 +2667,22 @@ impl SlackApp {
                 }
                 cx.notify();
             })),
+            on_paste_clipboard: Box::new(cx.listener(|this, _, _, cx| {
+                if let Some(screen) = &mut this.auth_screen {
+                    let n = screen.autofill_from_clipboard(cx);
+                    screen.status = if n > 0 {
+                        AuthStatus::Success(format!(
+                            "Filled {n} Slack token{} from clipboard.",
+                            if n == 1 { "" } else { "s" }
+                        ))
+                    } else {
+                        AuthStatus::Error(
+                            "No `xapp-`, `xoxp-`, or `xoxb-` token found on clipboard.".into(),
+                        )
+                    };
+                }
+                cx.notify();
+            })),
             on_submit_tokens: Box::new(cx.listener(|this, _, _, cx| {
                 this.submit_quick_token_auth(cx);
             })),
@@ -2639,7 +2695,7 @@ impl SlackApp {
                 })) as AuthClickCallback
             }),
         };
-        Some(render_auth_screen(screen, self.theme, callbacks).into_any_element())
+        Some(render_auth_screen(screen, self.theme, &quick_values, callbacks).into_any_element())
     }
 
     fn render_channel_details_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {

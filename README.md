@@ -26,20 +26,24 @@ Measured head-to-head against `/Applications/Slack.app` (v4.53.304) on an Apple 
 - Rust toolchain (`rustup` / `cargo`)
 - A Slack workspace (a free test workspace works great)
 
-### 1. Create a Slack App
+### 1. Build & Launch
 
-1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **From a manifest** → pick your workspace and paste [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml).
-2. Under **Basic Information → App-Level Tokens**, click **Generate Token and Scopes**, add `connections:write`, and copy the `xapp-...` token.
-3. Under **OAuth & Permissions**, click **Install to Workspace** and copy the **User OAuth Token** (`xoxp-...`) and/or **Bot User OAuth Token** (`xoxb-...`).
+```bash
+cargo build --release --bin fast_slack
+./target/release/fast_slack
+```
 
-### 2. Sign in (macOS Keychain or `.slack/creds.env`)
+On first run (or anytime via `+ Add workspace` in the workspace switcher), Rust Slack opens its built-in **3-step onboarding screen**:
 
-Launch `fast_slack` and use the built-in onboarding screen (`+ Add workspace` in the workspace switcher anytime):
+1. Click **Copy Manifest YAML** and **Open Slack Apps ↗** (`api.slack.com/apps?new_app=1`) → **From a manifest** → paste and install to your workspace (using [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml)).
+2. Generate an **App-Level Token** (`xapp-...` with `connections:write`) under **Basic Information → App-Level Tokens** and copy your **User Token** (`xoxp-...`) or **Bot Token** (`xoxb-...`) from **OAuth & Permissions**.
+3. Paste your tokens (or click **Paste .env / Token** to auto-fill all fields from clipboard) and hit **Verify & Connect**.
 
-- **Quick Token Setup** — 1-click **Copy App Manifest YAML**, paste your `xapp-...` and `xoxp-...`/`xoxb-...` tokens, and verify live via `auth.test`. Tokens are stored exclusively in **macOS Keychain** (`com.fast-slack.credentials`); only non-secret workspace metadata is saved in `~/Library/Application Support/fast_slack/workspaces.json`.
-- **Sign in with Slack (OAuth v2)** — Local loopback listener on `127.0.0.1` (ephemeral port) with PKCE S256 and constant-time CSRF `state` verification.
+Tokens are stored exclusively in **macOS Keychain** (`com.fast-slack.credentials`); only non-secret workspace metadata is saved in `~/Library/Application Support/fast_slack/workspaces.json`. A **Sign in with Slack (OAuth v2)** tab (local loopback `127.0.0.1` + PKCE S256) is also available in the same screen.
 
-For local CLI / dev workflows, `.slack/creds.env` (gitignored) and environment variables remain supported as a fallback:
+### 2. Optional CLI / `.slack/creds.env` Fallback
+
+For headless CLI tools or quick dev switching, `.slack/creds.env` (gitignored) and environment variables are also read automatically:
 
 ```bash
 mkdir -p .slack

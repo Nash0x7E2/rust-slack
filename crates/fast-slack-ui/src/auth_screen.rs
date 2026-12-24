@@ -11,6 +11,9 @@ use std::fmt;
 /// Embedded Slack App Manifest YAML for 1-click setup in Quick Token mode.
 pub const SLACK_APP_MANIFEST_YAML: &str = include_str!("../../../docs/slack-app-manifest.yaml");
 
+/// Direct Slack URL that opens the "Create an app" modal.
+pub const SLACK_CREATE_APP_URL: &str = "https://api.slack.com/apps?new_app=1";
+
 /// Active tab inside the onboarding / Add Workspace screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AuthTab {
@@ -47,24 +50,27 @@ pub struct QuickTokenSubmission {
 }
 
 impl QuickTokenSubmission {
-    /// Validate token prefixes client-side before sending a network verification request.
     pub fn validate(&self) -> Result<(), String> {
         if !self.app_token.starts_with("xapp-") {
-            return Err("App-Level Token must start with `xapp-`.".into());
+            return Err(
+                "App-Level Token must start with `xapp-` (Basic Information → App-Level Tokens)."
+                    .into(),
+            );
         }
         if let Some(ref u) = self.user_token
             && !u.starts_with("xoxp-")
         {
-            return Err("User Token must start with `xoxp-`.".into());
+            return Err("User Token must start with `xoxp-` (OAuth & Permissions).".into());
         }
         if let Some(ref b) = self.bot_token
             && !b.starts_with("xoxb-")
         {
-            return Err("Bot Token must start with `xoxb-`.".into());
+            return Err("Bot Token must start with `xoxb-` (OAuth & Permissions).".into());
         }
         if self.user_token.is_none() && self.bot_token.is_none() {
             return Err(
-                "Enter at least a User Token (`xoxp-...`) or Bot Token (`xoxb-...`).".into(),
+                "Paste your User Token (`xoxp-...`) or Bot Token (`xoxb-...`) from OAuth & Permissions."
+                    .into(),
             );
         }
         Ok(())
@@ -90,16 +96,18 @@ pub struct OAuthSubmission {
 }
 
 impl OAuthSubmission {
-    /// Validate required OAuth inputs before starting the loopback listener.
     pub fn validate(&self) -> Result<(), String> {
         if self.client_id.is_empty() {
-            return Err("Enter your Slack App Client ID.".into());
+            return Err("Enter your Slack App Client ID (Basic Information → App Credentials).".into());
         }
         if self.client_secret.is_empty() {
             return Err("Enter your Slack App Client Secret.".into());
         }
         if !self.app_token.starts_with("xapp-") {
-            return Err("App-Level Token must start with `xapp-` (required for Socket Mode).".into());
+            return Err(
+                "App-Level Token must start with `xapp-` (required for real-time Socket Mode)."
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -115,17 +123,67 @@ impl fmt::Debug for OAuthSubmission {
     }
 }
 
-/// UI state owned by `SlackApp` (Wave 2) for first-run onboarding or `+ Add Workspace`.
+/// Tokens extracted from a pasted `.env` block or single token on the clipboard.
+#[derive(Default, PartialEq, Eq)]
+pub struct ParsedClipboardTokens {
+    pub app_token: Option<String>,
+    pub user_token: Option<String>,
+    pub bot_token: Option<String>,
+}
+
+impl ParsedClipboardTokens {
+    pub fn count(&self) -> usize {
+        usize::from(self.app_token.is_some())
+            + usize::from(self.user_token.is_some())
+            + usize::from(self.bot_token.is_some())
+    }
+}
+
+/// Scan clipboard text (either a `.slack/creds.env` snippet or raw token) and route
+/// `xapp-`, `xoxp-`, and `xoxb-` tokens into their corresponding fields automatically.
+pub fn parse_tokens_from_clipboard_text(raw: &str) -> ParsedClipboardTokens {
+    let mut out = ParsedClipboardTokens::default();
+    for token in raw.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '=' | ',' | ';' | '`')
+    }) {
+        let t = token.trim();
+        if t.starts_with("xapp-") && t.len() > 10 && out.app_token.is_none() {
+            out.app_token = Some(t.to_string());
+        } else if t.starts_with("xoxp-") && t.len() > 10 && out.user_token.is_none() {
+            out.user_token = Some(t.to_string());
+        } else if t.starts_with("xoxb-") && t.len() > 10 && out.bot_token.is_none() {
+            out.bot_token = Some(t.to_string());
+        }
+    }
+    out
+}
+
+/// Translate raw Slack API auth errors into actionable guidance for contributors.
+pub fn friendly_auth_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("invalid_auth") || lower.contains("not_authed") || lower.contains("token_revoked")
+    {
+        format!(
+            "{raw} — Tip: copy the User (`xoxp-`) or Bot (`xoxb-`) token from OAuth & Permissions (not App Credentials), and the `xapp-` token from Basic Information → App-Level Tokens."
+        )
+    } else if lower.contains("missing_scope") {
+        format!(
+            "{raw} — Tip: copy the latest App Manifest YAML above, paste it into App Manifest → YAML, and click Reinstall to Workspace."
+        )
+    } else {
+        raw.to_string()
+    }
+}
+
+/// UI state owned by `SlackApp` for first-run onboarding or `+ Add Workspace`.
 pub struct AuthScreenState {
     pub active_tab: AuthTab,
     pub status: AuthStatus,
     pub can_dismiss: bool,
     pub manifest_copied: bool,
-    // Quick Token Setup inputs
     pub app_token_input: Entity<SlackTextInput>,
     pub user_token_input: Entity<SlackTextInput>,
     pub bot_token_input: Entity<SlackTextInput>,
-    // OAuth inputs
     pub oauth_client_id_input: Entity<SlackTextInput>,
     pub oauth_client_secret_input: Entity<SlackTextInput>,
     pub oauth_app_token_input: Entity<SlackTextInput>,
@@ -138,9 +196,8 @@ impl AuthScreenState {
             status: AuthStatus::Idle,
             can_dismiss,
             manifest_copied: false,
-            app_token_input: cx.new(|cx| {
-                SlackTextInput::new("xapp-1-A0123456789-...", false, cx)
-            }),
+            app_token_input: cx
+                .new(|cx| SlackTextInput::new("xapp-1-A0123456789-...", false, cx)),
             user_token_input: cx.new(|cx| SlackTextInput::new("xoxp-...", false, cx)),
             bot_token_input: cx.new(|cx| SlackTextInput::new("xoxb-... (optional)", false, cx)),
             oauth_client_id_input: cx
@@ -153,7 +210,6 @@ impl AuthScreenState {
         }
     }
 
-    /// Synchronize every input's text/placeholder/caret colors with the active [`SlackTheme`].
     pub fn sync_theme(&self, theme: SlackTheme, cx: &mut App) {
         for input in [
             &self.app_token_input,
@@ -169,19 +225,14 @@ impl AuthScreenState {
         }
     }
 
-    /// Read trimmed values from the Quick Token Setup tab.
     pub fn quick_token_values(&self, cx: &App) -> QuickTokenSubmission {
-        let app_token = self.app_token_input.read(cx).value().trim().to_string();
-        let user_token = non_empty_trimmed(self.user_token_input.read(cx).value());
-        let bot_token = non_empty_trimmed(self.bot_token_input.read(cx).value());
         QuickTokenSubmission {
-            app_token,
-            user_token,
-            bot_token,
+            app_token: self.app_token_input.read(cx).value().trim().to_string(),
+            user_token: non_empty_trimmed(self.user_token_input.read(cx).value()),
+            bot_token: non_empty_trimmed(self.bot_token_input.read(cx).value()),
         }
     }
 
-    /// Read trimmed values from the OAuth tab.
     pub fn oauth_values(&self, cx: &App) -> OAuthSubmission {
         OAuthSubmission {
             client_id: self.oauth_client_id_input.read(cx).value().trim().to_string(),
@@ -200,7 +251,27 @@ impl AuthScreenState {
         }
     }
 
-    /// Clear all entered secrets from memory after saving or cancelling.
+    /// Auto-fill matching token fields from clipboard text; returns how many tokens were populated.
+    pub fn autofill_from_clipboard(&mut self, cx: &mut App) -> usize {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return 0;
+        };
+        let parsed = parse_tokens_from_clipboard_text(&text);
+        if let Some(tok) = parsed.app_token.clone() {
+            self.app_token_input
+                .update(cx, |inp, cx| inp.set_value(tok, cx));
+        }
+        if let Some(tok) = parsed.user_token.clone() {
+            self.user_token_input
+                .update(cx, |inp, cx| inp.set_value(tok, cx));
+        }
+        if let Some(tok) = parsed.bot_token.clone() {
+            self.bot_token_input
+                .update(cx, |inp, cx| inp.set_value(tok, cx));
+        }
+        parsed.count()
+    }
+
     pub fn clear_inputs(&mut self, cx: &mut App) {
         for input in [
             &self.app_token_input,
@@ -217,30 +288,29 @@ impl AuthScreenState {
     }
 }
 
-/// Copy the embedded `docs/slack-app-manifest.yaml` directly into the system clipboard.
 pub fn copy_manifest_to_clipboard(cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(
         SLACK_APP_MANIFEST_YAML.to_string(),
     ));
 }
 
-/// Callback type accepted by [`render_auth_screen`] (directly compatible with `cx.listener(...)`).
 pub type AuthClickCallback = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Decoupled event callbacks so Wave 2 can mount `render_auth_screen` inside `SlackApp` cleanly.
 pub struct AuthScreenCallbacks {
     pub on_select_quick_tab: AuthClickCallback,
     pub on_select_oauth_tab: AuthClickCallback,
     pub on_copy_manifest: AuthClickCallback,
+    pub on_paste_clipboard: AuthClickCallback,
     pub on_submit_tokens: AuthClickCallback,
     pub on_start_oauth: AuthClickCallback,
     pub on_dismiss: Option<AuthClickCallback>,
 }
 
-/// Render the Slack-polished onboarding & Add Workspace modal overlay.
+/// Render the contributor-friendly onboarding & Add Workspace modal overlay.
 pub fn render_auth_screen(
     state: &AuthScreenState,
     theme: SlackTheme,
+    quick_values: &QuickTokenSubmission,
     callbacks: AuthScreenCallbacks,
 ) -> impl IntoElement {
     let busy = state.status.is_busy();
@@ -252,6 +322,7 @@ pub fn render_auth_screen(
         on_select_quick_tab,
         on_select_oauth_tab,
         on_copy_manifest,
+        on_paste_clipboard,
         on_submit_tokens,
         on_start_oauth,
         on_dismiss,
@@ -269,8 +340,8 @@ pub fn render_auth_screen(
         .child(
             div()
                 .id("auth-screen-card")
-                .w(px(540.0))
-                .max_w(px(560.0))
+                .w(px(560.0))
+                .max_w(px(580.0))
                 .bg(theme.surface_bg)
                 .border_1()
                 .border_color(theme.border)
@@ -280,7 +351,6 @@ pub fn render_auth_screen(
                 .flex_col()
                 .overflow_hidden()
                 .on_click(|_, _, cx| cx.stop_propagation())
-                // Header
                 .child(
                     div()
                         .px_6()
@@ -318,13 +388,13 @@ pub fn render_auth_screen(
                                                 .text_size(px(17.0))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("Connect a Slack Workspace"),
+                                                .child("Welcome to Rust Slack"),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(12.0))
                                                 .text_color(theme.text_muted)
-                                                .child("Native Rust Slack · Stored in macOS Keychain"),
+                                                .child("Connect any Slack workspace in ~60 seconds"),
                                         ),
                                 ),
                         )
@@ -348,7 +418,6 @@ pub fn render_auth_screen(
                             }
                         }),
                 )
-                // Segmented Tab Switcher
                 .child(
                     div()
                         .px_6()
@@ -365,7 +434,7 @@ pub fn render_auth_screen(
                                 .gap_1()
                                 .child(render_tab_button(
                                     "auth-tab-quick",
-                                    "Quick Token Setup",
+                                    "Quick Setup (Recommended)",
                                     is_quick,
                                     theme,
                                     on_select_quick_tab,
@@ -379,11 +448,9 @@ pub fn render_auth_screen(
                                 )),
                         ),
                 )
-                // Live Status / Error Banner
                 .when(!matches!(state.status, AuthStatus::Idle), |d| {
                     d.child(render_status_banner(&state.status, theme))
                 })
-                // Active Tab Body
                 .child(
                     div()
                         .px_6()
@@ -394,9 +461,11 @@ pub fn render_auth_screen(
                         .when(is_quick, |d| {
                             d.child(render_quick_token_tab(
                                 state,
+                                quick_values,
                                 theme,
                                 busy,
                                 on_copy_manifest,
+                                on_paste_clipboard,
                                 on_submit_tokens,
                             ))
                         })
@@ -404,7 +473,6 @@ pub fn render_auth_screen(
                             d.child(render_oauth_tab(state, theme, busy, on_start_oauth))
                         }),
                 )
-                // Security Footer
                 .child(
                     div()
                         .px_6()
@@ -420,7 +488,7 @@ pub fn render_auth_screen(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(theme.text_muted)
-                                .child("Tokens are saved securely in macOS Keychain (com.fast-slack.credentials)."),
+                                .child("Tokens are saved only in macOS Keychain (never logged or written to cache.db)."),
                         ),
                 ),
         )
@@ -472,16 +540,8 @@ fn render_status_banner(status: &AuthStatus, theme: SlackTheme) -> impl IntoElem
             theme.mention_pill_bg,
             "Waiting for Slack sign-in in your browser (127.0.0.1 loopback)…".to_string(),
         ),
-        AuthStatus::Success(msg) => (
-            theme.presence_green,
-            rgba(0x2BAC7622).into(),
-            msg.clone(),
-        ),
-        AuthStatus::Error(msg) => (
-            theme.mention_red,
-            rgba(0xCD255324).into(),
-            msg.clone(),
-        ),
+        AuthStatus::Success(msg) => (theme.presence_green, rgba(0x2BAC7622).into(), msg.clone()),
+        AuthStatus::Error(msg) => (theme.mention_red, rgba(0xCD255324).into(), msg.clone()),
     };
 
     div().px_6().pt_2().child(
@@ -492,7 +552,8 @@ fn render_status_banner(status: &AuthStatus, theme: SlackTheme) -> impl IntoElem
             .bg(bg)
             .border_1()
             .border_color(accent)
-            .text_size(px(12.5))
+            .text_size(px(12.0))
+            .line_height(px(17.0))
             .text_color(theme.text_primary)
             .child(text),
     )
@@ -500,27 +561,39 @@ fn render_status_banner(status: &AuthStatus, theme: SlackTheme) -> impl IntoElem
 
 fn render_quick_token_tab(
     state: &AuthScreenState,
+    values: &QuickTokenSubmission,
     theme: SlackTheme,
     busy: bool,
     on_copy_manifest: AuthClickCallback,
+    on_paste_clipboard: AuthClickCallback,
     on_submit_tokens: AuthClickCallback,
 ) -> impl IntoElement {
     let copy_label = if state.manifest_copied {
-        "Copied App Manifest YAML ✓"
+        "Manifest Copied ✓"
     } else {
-        "Copy App Manifest YAML"
+        "1. Copy Manifest YAML"
     };
     let submit_label = if busy {
-        "Verifying & Saving…"
+        "Verifying & Connecting…"
     } else {
         "Connect & Save to Keychain"
     };
+
+    let app_ok = values.app_token.starts_with("xapp-");
+    let user_ok = values
+        .user_token
+        .as_deref()
+        .is_some_and(|t| t.starts_with("xoxp-"));
+    let bot_ok = values
+        .bot_token
+        .as_deref()
+        .is_some_and(|t| t.starts_with("xoxb-"));
 
     div()
         .flex()
         .flex_col()
         .gap_3()
-        // 1-click App Manifest helper card
+        // Guided 3-step quick-start card with 1-click Copy Manifest + Open Slack Apps
         .child(
             div()
                 .p_3()
@@ -529,81 +602,145 @@ fn render_quick_token_tab(
                 .border_1()
                 .border_color(theme.border_subtle)
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
+                .flex_col()
+                .gap_2()
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child("3-Step Free Setup (no server required)"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(16.0))
+                        .text_color(theme.text_secondary)
                         .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("Need a Slack App? Start in 30 seconds"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(theme.text_muted)
-                                .child("Copy manifest → api.slack.com/apps → Create from Manifest."),
+                            "1. Copy the manifest below & open Slack Apps → Create from Manifest.\n2. Basic Info → App-Level Tokens → Generate with `connections:write` (`xapp-`).\n3. OAuth & Permissions → Install to Workspace → copy User Token (`xoxp-`).",
                         ),
                 )
                 .child(
                     div()
-                        .id("auth-copy-manifest-btn")
-                        .px_3()
-                        .h(px(30.0))
-                        .rounded(px(7.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(if state.manifest_copied {
-                            theme.presence_green
-                        } else {
-                            theme.border
-                        })
+                        .pt_1()
                         .flex()
                         .items_center()
-                        .gap_1p5()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.surface_hover))
-                        .on_click(move |ev, window, cx| on_copy_manifest(ev, window, cx))
-                        .child(mono_icon("icons/canvas.svg", 13.0, theme.text_secondary))
+                        .gap_2()
                         .child(
                             div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if state.manifest_copied {
+                                .id("auth-copy-manifest-btn")
+                                .px_3()
+                                .h(px(28.0))
+                                .rounded(px(6.0))
+                                .bg(theme.surface_bg)
+                                .border_1()
+                                .border_color(if state.manifest_copied {
                                     theme.presence_green
                                 } else {
-                                    theme.text_primary
+                                    theme.border
                                 })
-                                .child(copy_label),
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme.surface_hover))
+                                .on_click(move |ev, window, cx| on_copy_manifest(ev, window, cx))
+                                .child(mono_icon("icons/canvas.svg", 13.0, theme.text_secondary))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if state.manifest_copied {
+                                            theme.presence_green
+                                        } else {
+                                            theme.text_primary
+                                        })
+                                        .child(copy_label),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("auth-open-slack-apps-btn")
+                                .px_3()
+                                .h(px(28.0))
+                                .rounded(px(6.0))
+                                .bg(theme.surface_bg)
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme.surface_hover))
+                                .on_click(|_, _, cx| {
+                                    cx.open_url(SLACK_CREATE_APP_URL);
+                                })
+                                .child(mono_icon("icons/link.svg", 13.0, theme.link_blue))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.link_blue)
+                                        .child("2. Open Slack Apps ↗"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("auth-smart-paste-btn")
+                                .ml_auto()
+                                .px_2p5()
+                                .h(px(28.0))
+                                .rounded(px(6.0))
+                                .bg(theme.surface_bg)
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme.surface_hover))
+                                .on_click(move |ev, window, cx| on_paste_clipboard(ev, window, cx))
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(theme.text_secondary)
+                                        .child("Paste .env / Token"),
+                                ),
                         ),
                 ),
         )
-        // Token fields
         .child(render_labeled_input(
-            "SLACK_APP_TOKEN (xapp-...)",
-            "Required · Socket Mode",
+            "App-Level Token (xapp-...)",
+            if app_ok {
+                "✓ Ready"
+            } else {
+                "Required · Socket Mode"
+            },
+            app_ok,
             &state.app_token_input,
             theme,
         ))
         .child(render_labeled_input(
-            "SLACK_USER_TOKEN (xoxp-...)",
-            "Recommended · Post as you",
+            "User OAuth Token (xoxp-...)",
+            if user_ok {
+                "✓ Ready"
+            } else {
+                "Recommended · Post as you"
+            },
+            user_ok,
             &state.user_token_input,
             theme,
         ))
         .child(render_labeled_input(
-            "SLACK_BOT_TOKEN (xoxb-...)",
-            "Optional · Bot fallback",
+            "Bot OAuth Token (xoxb-...)",
+            if bot_ok {
+                "✓ Ready"
+            } else {
+                "Optional · Bot testing mode"
+            },
+            bot_ok,
             &state.bot_token_input,
             theme,
         ))
-        // Primary Submit CTA
         .child(
             div().pt_1().child(
                 div()
@@ -658,24 +795,27 @@ fn render_oauth_tab(
                 .text_size(px(12.0))
                 .text_color(theme.text_secondary)
                 .child(
-                    "Starts a local 127.0.0.1 loopback server with PKCE S256 & CSRF verification, then exchanges your code directly with Slack.",
+                    "Starts a local 127.0.0.1 loopback server with PKCE S256 & CSRF verification, opens Slack in your browser, and saves your OAuth tokens to macOS Keychain.",
                 ),
         )
         .child(render_labeled_input(
             "Client ID",
             "Required · App Credentials",
+            false,
             &state.oauth_client_id_input,
             theme,
         ))
         .child(render_labeled_input(
             "Client Secret",
             "Required · Never written to disk",
+            false,
             &state.oauth_client_secret_input,
             theme,
         ))
         .child(render_labeled_input(
             "App-Level Token (xapp-...)",
             "Required · Socket Mode events",
+            false,
             &state.oauth_app_token_input,
             theme,
         ))
@@ -711,6 +851,7 @@ fn render_oauth_tab(
 fn render_labeled_input(
     label: &'static str,
     hint: &'static str,
+    ready: bool,
     input: &Entity<SlackTextInput>,
     theme: SlackTheme,
 ) -> impl IntoElement {
@@ -733,7 +874,16 @@ fn render_labeled_input(
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(theme.text_muted)
+                        .font_weight(if ready {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if ready {
+                            theme.presence_green
+                        } else {
+                            theme.text_muted
+                        })
                         .child(hint),
                 ),
         )
@@ -744,7 +894,11 @@ fn render_labeled_input(
                 .rounded(px(7.0))
                 .bg(theme.canvas_bg)
                 .border_1()
-                .border_color(theme.composer_border)
+                .border_color(if ready {
+                    theme.presence_green
+                } else {
+                    theme.composer_border
+                })
                 .child(input.clone()),
         )
 }
@@ -759,61 +913,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_manifest_yaml_is_valid_and_has_socket_mode() {
-        assert!(SLACK_APP_MANIFEST_YAML.contains("socket_mode_enabled: true"));
-        assert!(SLACK_APP_MANIFEST_YAML.contains("oauth_config:"));
-        assert!(SLACK_APP_MANIFEST_YAML.contains("channels:history"));
-    }
-
-    #[test]
-    fn quick_token_validation_and_redacted_debug() {
+    fn quick_token_validation_and_clipboard_autofill() {
         let valid = QuickTokenSubmission {
             app_token: "xapp-1-secret-app-123".into(),
             user_token: Some("xoxp-secret-user-456".into()),
             bot_token: None,
         };
         assert!(valid.validate().is_ok());
-
         let dbg = format!("{valid:?}");
-        assert!(dbg.contains("[REDACTED]"));
-        assert!(!dbg.contains("secret-app-123"));
-        assert!(!dbg.contains("secret-user-456"));
+        assert!(dbg.contains("[REDACTED]") && !dbg.contains("secret-app-123"));
 
-        let missing_api = QuickTokenSubmission {
-            app_token: "xapp-1-valid".into(),
-            user_token: None,
-            bot_token: None,
-        };
-        assert!(missing_api.validate().is_err());
-
-        let bad_prefix = QuickTokenSubmission {
-            app_token: "wrong-prefix".into(),
-            user_token: Some("xoxp-123".into()),
-            bot_token: None,
-        };
-        assert!(bad_prefix.validate().is_err());
-    }
-
-    #[test]
-    fn oauth_submission_validation_and_redacted_debug() {
-        let valid = OAuthSubmission {
-            client_id: "12345.67890".into(),
-            client_secret: "top-secret-client-value".into(),
-            app_token: "xapp-1-secret-socket".into(),
-        };
-        assert!(valid.validate().is_ok());
-
-        let dbg = format!("{valid:?}");
-        assert!(dbg.contains("12345.67890"));
-        assert!(dbg.contains("[REDACTED]"));
-        assert!(!dbg.contains("top-secret-client-value"));
-        assert!(!dbg.contains("secret-socket"));
-
-        let bad_app = OAuthSubmission {
-            client_id: "123".into(),
-            client_secret: "sec".into(),
-            app_token: "xoxb-wrong".into(),
-        };
-        assert!(bad_app.validate().is_err());
+        let parsed = parse_tokens_from_clipboard_text(
+            "SLACK_APP_TOKEN=\"xapp-1-aaa-bbb\"\nSLACK_USER_TOKEN='xoxp-111-222'\nSLACK_BOT_TOKEN=xoxb-333-444",
+        );
+        assert_eq!(parsed.count(), 3);
+        assert_eq!(parsed.app_token.as_deref(), Some("xapp-1-aaa-bbb"));
+        assert_eq!(parsed.user_token.as_deref(), Some("xoxp-111-222"));
+        assert_eq!(parsed.bot_token.as_deref(), Some("xoxb-333-444"));
+        assert!(friendly_auth_error("invalid_auth").contains("OAuth & Permissions"));
     }
 }

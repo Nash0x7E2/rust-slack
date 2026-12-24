@@ -156,12 +156,14 @@ pub struct SlackApp {
     pub pending_scroll_anchor_msg_id: Option<String>,
     pub scroll_to_anchor_msg_id: Option<String>,
 
-    // Autocomplete & thread options
+    // Autocomplete, composer formatting & thread options
     pub composer_ac: AutocompleteState,
     pub composer_ac_dismissed: bool,
     pub thread_ac: AutocompleteState,
     pub thread_ac_dismissed: bool,
     pub thread_reply_broadcast: bool,
+    pub formatting_bar_open: bool,
+    pub unread_marker_ts: HashMap<String, String>,
 
     // Collapsible sidebar sections, DMs filter & resizable section splitters
     pub starred_open: bool,
@@ -663,6 +665,8 @@ impl SlackApp {
             thread_ac: AutocompleteState::default(),
             thread_ac_dismissed: false,
             thread_reply_broadcast: false,
+            formatting_bar_open: true,
+            unread_marker_ts: HashMap::new(),
             starred_open: true,
             channels_open: true,
             dms_open: true,
@@ -1004,10 +1008,20 @@ impl SlackApp {
                         {
                             ch.messages.remove(pos);
                         }
+                        let prev_last_ts = ch.messages.last().map(|m| m.id.clone());
                         if let Some(existing) = ch.messages.iter_mut().find(|m| m.id == message.id)
                         {
                             *existing = message;
                         } else {
+                            let is_active_unfocused =
+                                channel_id == self.active_channel_id && !self.window_focused;
+                            if from_other_user
+                                && is_active_unfocused
+                                && !self.unread_marker_ts.contains_key(&channel_id)
+                            {
+                                let marker = prev_last_ts.unwrap_or_else(|| "0".to_string());
+                                self.unread_marker_ts.insert(channel_id.clone(), marker);
+                            }
                             ch.messages.push(message);
                             if ch.messages.len() > MAX_IN_MEMORY_MESSAGES {
                                 let excess = ch.messages.len() - MAX_IN_MEMORY_MESSAGES;
@@ -1617,7 +1631,9 @@ impl SlackApp {
         if self.active_nav == NavTab::Activity {
             self.active_nav = NavTab::Home;
         }
+        let prev_channel = self.active_channel_id.clone();
         if self.active_channel_id != channel_id {
+            self.unread_marker_ts.remove(&prev_channel);
             self.save_active_channel_draft(cx);
             self.active_channel_id = channel_id.clone();
             self.nav_history.truncate(self.nav_cursor + 1);
@@ -1639,6 +1655,20 @@ impl SlackApp {
             self.scroll_to_anchor_msg_id = None;
         }
         if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+            if ch.unread_count > 0 {
+                let marker = ch.last_read_ts.clone().or_else(|| {
+                    let unread_n = ch.unread_count as usize;
+                    let idx = ch.messages.len().saturating_sub(unread_n + 1);
+                    if ch.messages.len() > unread_n {
+                        ch.messages.get(idx).map(|m| m.id.clone())
+                    } else {
+                        Some("0".to_string())
+                    }
+                });
+                if let Some(ts) = marker {
+                    self.unread_marker_ts.insert(channel_id.clone(), ts);
+                }
+            }
             ch.unread_count = 0;
             self.active_workspace_id = ch.workspace_id.clone();
         }
@@ -2186,6 +2216,7 @@ impl SlackApp {
         if channel_id.is_empty() {
             return;
         }
+        self.unread_marker_ts.remove(&channel_id);
         let optimistic = self.make_optimistic_message(&channel_id, &text, None);
         if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
             ch.messages.push(optimistic);
@@ -2269,6 +2300,7 @@ impl SlackApp {
             blocks: Vec::new(),
             edited: false,
             pending: true,
+            is_system: false,
         }
     }
 

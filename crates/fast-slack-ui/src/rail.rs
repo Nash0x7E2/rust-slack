@@ -8,6 +8,12 @@ impl SlackApp {
         let t = self.theme;
         let ws = self.active_workspace();
         let me = self.current_user_profile();
+        let total_channel_unreads: u32 = self
+            .channels
+            .iter()
+            .filter(|c| c.kind != fast_slack_core::ChannelKind::Dm)
+            .map(|c| c.unread_count)
+            .sum();
         let total_dm_unreads: u32 = self
             .channels
             .iter()
@@ -56,7 +62,7 @@ impl SlackApp {
                         "icons/home-filled.svg",
                         "Home",
                         NavTab::Home,
-                        0,
+                        total_channel_unreads,
                         cx,
                     ))
                     .child(self.rail_nav_item(

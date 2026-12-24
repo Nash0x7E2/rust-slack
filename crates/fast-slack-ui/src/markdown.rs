@@ -3,7 +3,10 @@ use crate::theme::SlackTheme;
 use fast_slack_core::{
     ResolvedEmoji, SlackChannel, UserProfile, expand_shortcodes_in_text, resolve_shortcode,
 };
-use gpui::{AnyElement, App, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
+use gpui::{
+    AnyElement, App, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px, rgb,
+    rgba,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -29,6 +32,7 @@ pub struct MrkdwnContext<'a> {
     pub users: &'a HashMap<String, UserProfile>,
     pub channels: &'a [SlackChannel],
     pub custom_emojis: &'a HashMap<String, String>,
+    pub current_user_id: &'a str,
     pub on_user_mention: Option<MentionClickCallback>,
     pub on_channel_mention: Option<MentionClickCallback>,
 }
@@ -121,6 +125,16 @@ fn render_inline_line(
     if spans.len() == 1
         && let MdSpan::Text(plain) = &spans[0]
     {
+        if is_jumbo_emoji_only(plain) {
+            return div()
+                .w_full()
+                .min_w_0()
+                .py_0p5()
+                .text_size(px(32.0))
+                .line_height(px(38.0))
+                .child(plain.trim().to_string())
+                .into_any_element();
+        }
         return div()
             .w_full()
             .min_w_0()
@@ -186,14 +200,23 @@ fn render_inline_line(
             ),
             MdSpan::UserMention { user_id, label } => {
                 let on_click = ctx.and_then(|c| c.on_user_mention.clone());
+                let is_self = ctx.is_some_and(|c| !c.current_user_id.is_empty() && c.current_user_id == user_id);
                 let uid = user_id.clone();
                 let mut el = div()
                     .id(SharedString::from(format!("md-user-{idx}-{user_id}")))
                     .mx(px(1.0))
                     .px(px(4.0))
                     .rounded(px(4.0))
-                    .bg(t.mention_pill_bg)
-                    .text_color(t.link_blue)
+                    .bg(if is_self {
+                        rgba(0xF2C74438).into()
+                    } else {
+                        t.mention_pill_bg
+                    })
+                    .text_color(if is_self && t.is_dark {
+                        rgb(0xF2C744).into()
+                    } else {
+                        t.link_blue
+                    })
                     .child(label);
                 if let Some(cb) = on_click {
                     el = el
@@ -275,6 +298,42 @@ fn render_inline_line(
         .text_color(t.text_primary)
         .children(children)
         .into_any_element()
+}
+
+/// True when a message consists solely of 1–3 Unicode emoji glyphs (matching Slack's 32px jumbo emoji rule).
+fn is_jumbo_emoji_only(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut visible_count = 0usize;
+    let mut has_emoji = false;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() || ch == '\u{FE0F}' || ch == '\u{200D}' {
+            continue;
+        }
+        let cp = ch as u32;
+        // Skin-tone modifiers attach to the preceding emoji
+        if (0x1F3FB..=0x1F3FF).contains(&cp) {
+            continue;
+        }
+        let is_emoji_char = matches!(
+            cp,
+            0x2600..=0x27BF
+                | 0x1F000..=0x1FAFF
+                | 0x2300..=0x23FF
+                | 0x2B00..=0x2BFF
+        );
+        if !is_emoji_char {
+            return false;
+        }
+        has_emoji = true;
+        visible_count += 1;
+        if visible_count > 3 {
+            return false;
+        }
+    }
+    has_emoji
 }
 
 /// Parse a single line of Slack message text into inline Markdown spans (no Slack context).
@@ -700,6 +759,7 @@ mod tests {
             users: &users,
             channels: &channels,
             custom_emojis: &custom,
+            current_user_id: "U0123",
             on_user_mention: None,
             on_channel_mention: None,
         };

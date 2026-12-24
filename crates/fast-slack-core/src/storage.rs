@@ -865,6 +865,7 @@ impl OfflineStore {
                     is_member: is_member != 0,
                     has_more_history: has_more_history != 0,
                     unread_count: unread_count.max(0) as u32,
+                    last_read_ts: None,
                     member_count: member_ids.len() as u32,
                     member_ids,
                     messages,
@@ -1043,6 +1044,7 @@ mod tests {
             }],
             edited: false,
             pending: false,
+            is_system: false,
         }
     }
 
@@ -1058,6 +1060,7 @@ mod tests {
             is_member: true,
             has_more_history: true,
             unread_count: 3,
+            last_read_ts: None,
             member_count: 2,
             member_ids: vec!["U01".into(), "U02".into()],
             messages: Vec::new(),

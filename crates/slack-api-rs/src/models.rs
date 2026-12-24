@@ -123,6 +123,8 @@ pub struct SlackConversation {
     #[serde(default)]
     pub unread_count_display: u32,
     #[serde(default)]
+    pub last_read: Option<String>,
+    #[serde(default)]
     pub num_members: u32,
 }
 
@@ -433,7 +435,12 @@ pub fn parse_socket_envelope(env: &SocketEnvelope) -> (Option<String>, Option<Sl
                     match subtype {
                         None
                         | Some(
-                            "bot_message" | "thread_broadcast" | "file_share" | "me_message",
+                            "bot_message"
+                                | "thread_broadcast"
+                                | "file_share"
+                                | "me_message"
+                                | "channel_join"
+                                | "channel_leave",
                         ) => {
                             if let Ok(msg) = serde_json::from_value::<SlackApiMessage>(event.clone())
                                 && !channel.is_empty()

@@ -54,35 +54,73 @@ impl SlackApp {
                     })
                     .flex()
                     .flex_col()
-                    // Grouped Formatting Toolbar (h=34px, subtle tint + 1px vertical hairlines)
-                    .child(
-                        div()
-                            .h(px(34.0))
-                            .px_2()
-                            .rounded_t(px(7.0))
-                            .bg(if t.is_dark {
-                                rgba(0xFFFFFF05)
-                            } else {
-                                rgba(0x00000004)
-                            })
-                            .flex()
-                            .items_center()
-                            .gap_0p5()
-                            .child(self.fmt_text_btn("fmt-b", "B", "*", "*", true, false, false, cx))
-                            .child(self.fmt_text_btn("fmt-i", "I", "_", "_", false, true, false, cx))
-                            .child(self.fmt_text_btn("fmt-s", "S", "~", "~", false, false, true, cx))
-                            .child(v_divider(t.border_subtle).mx_1())
-                            .child(self.fmt_svg_btn(
-                                "fmt-link",
-                                "icons/link.svg",
-                                "[",
-                                "](https://)",
-                                cx,
-                            ))
-                            .child(self.fmt_svg_btn("fmt-list", "icons/list.svg", "\n- ", "", cx))
-                            .child(v_divider(t.border_subtle).mx_1())
-                            .child(self.fmt_svg_btn("fmt-code", "icons/code.svg", "`", "`", cx)),
-                    )
+                    // Collapsible Slack Desktop Formatting Toolbar (toggled via `Aa`)
+                    .when(self.formatting_bar_open, |d| {
+                        d.child(
+                            div()
+                                .h(px(34.0))
+                                .px_2()
+                                .rounded_t(px(7.0))
+                                .bg(if t.is_dark {
+                                    rgba(0xFFFFFF05)
+                                } else {
+                                    rgba(0x00000004)
+                                })
+                                .flex()
+                                .items_center()
+                                .gap_0p5()
+                                .child(self.fmt_text_btn(
+                                    "fmt-b", "B", "*", "*", true, false, false, false, cx,
+                                ))
+                                .child(self.fmt_text_btn(
+                                    "fmt-i", "I", "_", "_", false, true, false, false, cx,
+                                ))
+                                .child(self.fmt_text_btn(
+                                    "fmt-u", "U", "_", "_", false, false, false, true, cx,
+                                ))
+                                .child(self.fmt_text_btn(
+                                    "fmt-s", "S", "~", "~", false, false, true, false, cx,
+                                ))
+                                .child(v_divider(t.border_subtle).mx_1())
+                                .child(self.fmt_svg_btn(
+                                    "fmt-link",
+                                    "icons/link.svg",
+                                    "<https://|",
+                                    ">",
+                                    cx,
+                                ))
+                                .child(self.fmt_svg_btn(
+                                    "fmt-olist",
+                                    "icons/list-ordered.svg",
+                                    "\n1. ",
+                                    "",
+                                    cx,
+                                ))
+                                .child(self.fmt_svg_btn(
+                                    "fmt-list",
+                                    "icons/list.svg",
+                                    "\n• ",
+                                    "",
+                                    cx,
+                                ))
+                                .child(v_divider(t.border_subtle).mx_1())
+                                .child(self.fmt_svg_btn(
+                                    "fmt-quote",
+                                    "icons/quote.svg",
+                                    "\n> ",
+                                    "",
+                                    cx,
+                                ))
+                                .child(self.fmt_svg_btn("fmt-code", "icons/code.svg", "`", "`", cx))
+                                .child(self.fmt_svg_btn(
+                                    "fmt-codeblock",
+                                    "icons/code-block.svg",
+                                    "\n```\n",
+                                    "\n```",
+                                    cx,
+                                )),
+                        )
+                    })
                     // Input field (min_h 40px, 15px Slack body size)
                     .child(
                         div()
@@ -126,15 +164,29 @@ impl SlackApp {
                                             .id("comp-aa")
                                             .size(px(28.0))
                                             .rounded(px(4.0))
+                                            .bg(if self.formatting_bar_open {
+                                                t.surface_hover
+                                            } else {
+                                                rgba(0x00000000).into()
+                                            })
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .underline()
-                                            .text_color(t.text_secondary)
+                                            .text_color(if self.formatting_bar_open {
+                                                t.text_primary
+                                            } else {
+                                                t.text_secondary
+                                            })
                                             .cursor_pointer()
                                             .hover(|s| s.bg(t.surface_hover))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.formatting_bar_open =
+                                                    !this.formatting_bar_open;
+                                                cx.notify();
+                                            }))
                                             .child("Aa"),
                                     )
                                     .child(
@@ -284,6 +336,7 @@ impl SlackApp {
         bold: bool,
         italic: bool,
         strike: bool,
+        underline: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
@@ -302,6 +355,7 @@ impl SlackApp {
             })
             .when(italic, |d| d.italic())
             .when(strike, |d| d.line_through())
+            .when(underline, |d| d.underline())
             .text_color(t.text_secondary)
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover).text_color(t.text_primary))

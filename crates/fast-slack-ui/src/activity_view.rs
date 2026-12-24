@@ -1029,6 +1029,7 @@ mod tests {
             blocks: Vec::new(),
             edited: false,
             pending: false,
+            is_system: false,
         }
     }
 
@@ -1055,6 +1056,7 @@ mod tests {
             is_member: true,
             has_more_history: false,
             unread_count: 0,
+            last_read_ts: None,
             member_count: 0,
             member_ids: Vec::new(),
             messages: vec![parent_old, no_replies],
@@ -1072,6 +1074,7 @@ mod tests {
             is_member: true,
             has_more_history: false,
             unread_count: 0,
+            last_read_ts: None,
             member_count: 0,
             member_ids: Vec::new(),
             messages: vec![parent_new],

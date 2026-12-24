@@ -4221,6 +4221,7 @@ mod tests {
             blocks: vec![],
             edited: false,
             pending: false,
+            is_system: false,
         };
         let mention = build_activity_item_for_message(&base_msg, "U_ME", "general", false)
             .expect("mention activity");

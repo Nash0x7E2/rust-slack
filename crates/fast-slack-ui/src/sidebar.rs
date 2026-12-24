@@ -891,8 +891,7 @@ impl SlackApp {
         let t = self.theme;
         let is_active = ch.id == self.active_channel_id;
         let has_unread = ch.unread_count > 0 && !is_active;
-        // Slack shows red count pill on DMs/mentions; regular channels use bold white text only
-        let show_red_pill = has_unread && ch.kind == ChannelKind::Dm;
+        let show_red_pill = has_unread;
         let cid = ch.id.clone();
 
         let peer_id_opt = ch.dm_peer_id(&self.current_user_id);

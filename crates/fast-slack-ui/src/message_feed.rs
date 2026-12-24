@@ -551,14 +551,39 @@ impl SlackApp {
                 );
             }
 
+            let unread_marker = self
+                .unread_marker_ts
+                .get(&c.id)
+                .map(|s| s.as_str())
+                .or_else(|| {
+                    (c.unread_count > 0)
+                        .then_some(c.last_read_ts.as_deref())
+                        .flatten()
+                });
+            let mut new_divider_shown = false;
+
             for msg in &c.messages {
                 if msg.date_label.as_str() != prev_date {
                     prev_date = msg.date_label.as_str();
                     prev_author = "";
                     elements.push(self.render_date_divider(prev_date).into_any_element());
                 }
+                if !new_divider_shown
+                    && let Some(marker_ts) = unread_marker
+                    && !msg.pending
+                    && msg.id.as_str() > marker_ts
+                {
+                    new_divider_shown = true;
+                    prev_author = "";
+                    elements.push(self.render_new_messages_divider().into_any_element());
+                }
                 if anchor_id.as_deref() == Some(msg.id.as_str()) {
                     scroll_anchor_idx = Some(elements.len());
+                }
+                if msg.is_system {
+                    prev_author = "";
+                    elements.push(self.render_system_message_row(msg, cx).into_any_element());
+                    continue;
                 }
                 let compact = msg.user_id.as_str() == prev_author;
                 prev_author = msg.user_id.as_str();
@@ -812,6 +837,88 @@ impl SlackApp {
             )
     }
 
+    /// Slack's signature red unread hairline (`———————————— New`) rendered above the first new message.
+    fn render_new_messages_divider(&self) -> impl IntoElement {
+        let t = self.theme;
+        div()
+            .my_1p5()
+            .w_full()
+            .flex()
+            .items_center()
+            .child(div().flex_1().h(px(1.0)).bg(t.mention_red))
+            .child(
+                div()
+                    .pl_2()
+                    .pr_4()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.mention_red)
+                    .child("New"),
+            )
+    }
+
+    /// Compact Slack system event row (`Nash - Rust joined #all-rust-testing. 5:39 PM`).
+    fn render_system_message_row(
+        &self,
+        msg: &SlackMessage,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let weak_user = cx.weak_entity();
+        let weak_chan = cx.weak_entity();
+        let md_ctx = MrkdwnContext {
+            users: &self.users,
+            channels: &self.channels,
+            custom_emojis: &self.custom_emojis,
+            current_user_id: &self.current_user_id,
+            on_user_mention: Some(Rc::new(move |uid, _window, cx| {
+                let _ = weak_user.update(cx, |this, cx| {
+                    this.open_user_profile(uid, cx);
+                });
+            })),
+            on_channel_mention: Some(Rc::new(move |cid, _window, cx| {
+                let _ = weak_chan.update(cx, |this, cx| {
+                    this.select_channel(cid, cx);
+                });
+            })),
+        };
+        div()
+            .px_5()
+            .py_1p5()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(
+                div()
+                    .w(px(36.0))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(mono_icon("icons/directory.svg", 16.0, t.text_muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .text_color(t.text_secondary)
+                            .child(render_slack_markdown(&msg.text, &md_ctx, t)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.0))
+                            .text_color(t.text_muted)
+                            .child(msg.display_time.clone()),
+                    ),
+            )
+    }
+
     /// Flush Slack date divider with chevron (`Today ▾`), exact match to Slack 4.53.
     fn render_date_divider(&self, label: &str) -> impl IntoElement {
         let t = self.theme;
@@ -861,6 +968,7 @@ impl SlackApp {
             users: &self.users,
             channels: &self.channels,
             custom_emojis: &self.custom_emojis,
+            current_user_id: &self.current_user_id,
             on_user_mention: Some(Rc::new(move |uid, _window, cx| {
                 let _ = weak_user.update(cx, |this, cx| {
                     this.open_user_profile(uid, cx);

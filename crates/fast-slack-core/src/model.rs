@@ -416,6 +416,8 @@ pub struct SlackMessage {
     pub blocks: Vec<BlockCard>,
     pub edited: bool,
     pub pending: bool,
+    #[serde(default)]
+    pub is_system: bool,
 }
 
 impl SlackMessage {
@@ -525,6 +527,10 @@ impl SlackMessage {
             blocks,
             edited: msg.edited.is_some(),
             pending: false,
+            is_system: matches!(
+                msg.subtype.as_deref(),
+                Some("channel_join" | "channel_leave")
+            ),
         }
     }
 }
@@ -541,6 +547,7 @@ pub struct SlackChannel {
     pub is_member: bool,
     pub has_more_history: bool,
     pub unread_count: u32,
+    pub last_read_ts: Option<String>,
     pub member_count: u32,
     pub member_ids: Vec<String>,
     pub messages: Vec<SlackMessage>,
@@ -615,6 +622,10 @@ impl SlackChannel {
             is_member: conv.is_im || conv.is_mpim || conv.is_member,
             has_more_history: false,
             unread_count: conv.unread_count_display,
+            last_read_ts: conv
+                .last_read
+                .clone()
+                .filter(|ts| !ts.is_empty() && !ts.starts_with("0000000000")),
             member_count: conv.num_members.max(member_ids.len() as u32),
             member_ids,
             messages,

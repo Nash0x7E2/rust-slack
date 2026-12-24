@@ -1,9 +1,31 @@
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 const AVATAR_NEEVASH: &[u8] = include_bytes!("../assets/avatars/neevash.jpg");
 const AVATAR_DEVEN: &[u8] = include_bytes!("../assets/avatars/deven.jpg");
 const ATTACH_BENCH_TRACE: &[u8] = include_bytes!("../assets/attachments/bench_trace.png");
+
+fn dynamic_assets() -> &'static RwLock<HashMap<String, Vec<u8>>> {
+    static STORE: OnceLock<RwLock<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    STORE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Register a downloaded remote avatar or custom workspace emoji into GPUI's in-memory asset store.
+pub fn register_dynamic_asset(key: String, bytes: Vec<u8>) {
+    if let Ok(mut map) = dynamic_assets().write() {
+        map.insert(key, bytes);
+    }
+}
+
+/// Check whether a remote avatar or custom emoji asset has been cached in memory.
+pub fn has_dynamic_asset(key: &str) -> bool {
+    dynamic_assets()
+        .read()
+        .map(|m| m.contains_key(key))
+        .unwrap_or(false)
+}
 
 /// Embedded avatar asset path for users with bundled X profile photos.
 pub fn avatar_asset_for_user(user_id: &str) -> Option<&'static str> {
@@ -24,6 +46,12 @@ impl AssetSource for SlackAssets {
             "avatars/deven.jpg" => return Ok(Some(Cow::Borrowed(AVATAR_DEVEN))),
             "attachments/bench_trace.png" => return Ok(Some(Cow::Borrowed(ATTACH_BENCH_TRACE))),
             _ => {}
+        }
+        if path.starts_with("remote/")
+            && let Ok(map) = dynamic_assets().read()
+            && let Some(bytes) = map.get(path)
+        {
+            return Ok(Some(Cow::Owned(bytes.clone())));
         }
         let svg: Option<&'static str> = match path {
             "icons/home.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>"#),
@@ -72,6 +100,8 @@ impl AssetSource for SlackAssets {
             "icons/send-draft.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#),
             "icons/unread.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h14"/></svg>"#),
             "icons/directory.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M8 17a4 4 0 0 1 8 0"/></svg>"#),
+            "icons/edit.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>"#),
+            "icons/trash.svg" => Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>"#),
             _ => None,
         };
         Ok(svg.map(|s| Cow::Borrowed(s.as_bytes())))

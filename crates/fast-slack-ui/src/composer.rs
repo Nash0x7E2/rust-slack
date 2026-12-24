@@ -1,4 +1,4 @@
-use crate::app::SlackApp;
+use crate::app::{EmojiPickerTarget, SlackApp};
 use crate::components::{icon_btn, mono_icon, v_divider};
 use gpui::{Context, Focusable, FontWeight, Window, div, prelude::*, px, rgb, rgba};
 
@@ -22,6 +22,9 @@ impl SlackApp {
         div()
             .flex()
             .flex_col()
+            .when_some(self.render_colon_emoji_autocomplete(cx), |d, popup| {
+                d.child(popup)
+            })
             .child(
                 div()
                     .mx_5()
@@ -44,9 +47,9 @@ impl SlackApp {
                             .flex()
                             .items_center()
                             .gap_0p5()
-                            .child(self.fmt_text_btn("fmt-b", "B", "**", "**", true, cx))
+                            .child(self.fmt_text_btn("fmt-b", "B", "*", "*", true, cx))
                             .child(self.fmt_text_btn("fmt-i", "I", "_", "_", false, cx))
-                            .child(self.fmt_text_btn("fmt-s", "S", "~~", "~~", false, cx))
+                            .child(self.fmt_text_btn("fmt-s", "S", "~", "~", false, cx))
                             .child(v_divider(t.border_subtle).mx_1())
                             .child(self.fmt_svg_btn(
                                 "fmt-link",
@@ -112,12 +115,24 @@ impl SlackApp {
                                             .hover(|s| s.bg(t.surface_hover))
                                             .child("Aa"),
                                     )
-                                    .child(self.composer_icon_btn(
-                                        "comp-smile",
-                                        "icons/smile.svg",
-                                        " 🚀",
-                                        cx,
-                                    ))
+                                    .child(
+                                        icon_btn(
+                                            "comp-smile",
+                                            "icons/smile.svg",
+                                            28.0,
+                                            15.0,
+                                            4.0,
+                                            t.text_secondary,
+                                            t.surface_hover,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_emoji_picker(
+                                                EmojiPickerTarget::Composer,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
                                     .child(self.composer_icon_btn(
                                         "comp-at",
                                         "icons/at.svg",

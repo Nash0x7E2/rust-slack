@@ -2,6 +2,7 @@ mod app;
 mod assets;
 mod components;
 mod composer;
+mod emoji_picker;
 mod markdown;
 mod message_feed;
 mod quick_switcher;
@@ -14,6 +15,7 @@ mod top_bar;
 
 use app::SlackApp;
 use assets::SlackAssets;
+use fast_slack_core::{BackendConfig, SlackTokenMode};
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px,
     size,
@@ -21,6 +23,9 @@ use gpui::{
 
 struct CliArgs {
     profile: String,
+    use_slack: bool,
+    slack_mode: SlackTokenMode,
+    trace_wire: bool,
     bench_scroll: bool,
     bounds: Option<(f32, f32, f32, f32)>,
     demo_send: Option<(u64, String)>,
@@ -29,6 +34,9 @@ struct CliArgs {
 
 fn parse_args() -> CliArgs {
     let mut profile = "neevash".to_string();
+    let mut use_slack = false;
+    let mut slack_mode = SlackTokenMode::Auto;
+    let mut trace_wire = false;
     let mut bench_scroll = false;
     let mut bounds: Option<(f32, f32, f32, f32)> = None;
     let mut demo_send: Option<(u64, String)> = None;
@@ -42,6 +50,21 @@ fn parse_args() -> CliArgs {
                     profile = p;
                 }
             }
+            "--backend" | "-b" => {
+                if let Some(b) = args.next() {
+                    use_slack = b.eq_ignore_ascii_case("slack");
+                }
+            }
+            "--slack" => use_slack = true,
+            "--slack-as-bot" => {
+                use_slack = true;
+                slack_mode = SlackTokenMode::Bot;
+            }
+            "--slack-as-user" => {
+                use_slack = true;
+                slack_mode = SlackTokenMode::User;
+            }
+            "--trace-wire" => trace_wire = true,
             "--bench-scroll" => bench_scroll = true,
             "--left" => bounds = Some((24.0, 56.0, 710.0, 840.0)),
             "--right" => bounds = Some((746.0, 56.0, 710.0, 840.0)),
@@ -70,6 +93,9 @@ fn parse_args() -> CliArgs {
     }
     CliArgs {
         profile,
+        use_slack,
+        slack_mode,
+        trace_wire,
         bench_scroll,
         bounds,
         demo_send,
@@ -80,6 +106,9 @@ fn parse_args() -> CliArgs {
 fn main() {
     let CliArgs {
         profile,
+        use_slack,
+        slack_mode,
+        trace_wire,
         bench_scroll,
         bounds: bounds_override,
         demo_send,
@@ -88,12 +117,28 @@ fn main() {
 
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "fast_slack=info,stream_chat_rs=info,fast_slack_huddle=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "fast_slack=info,fast_slack_core=info,stream_chat_rs=info,slack_api_rs=info,fast_slack_huddle=info".into()
+            }),
         )
         .init();
 
-    let title = format!("Rust Slack — Stream HQ ({profile})");
+    let (title, backend_config) = if use_slack {
+        (
+            "Rust Slack — Live Slack API POC".to_string(),
+            BackendConfig::Slack {
+                mode: slack_mode,
+                trace_wire,
+            },
+        )
+    } else {
+        (
+            format!("Rust Slack — Stream HQ ({profile})"),
+            BackendConfig::Stream {
+                user_id: profile.clone(),
+            },
+        )
+    };
 
     Application::new().with_assets(SlackAssets).run(move |cx: &mut App| {
         let bounds = match bounds_override {
@@ -102,6 +147,7 @@ fn main() {
         };
 
         let profile_clone = profile.clone();
+        let backend_config_clone = backend_config.clone();
         let demo_send_clone = demo_send.clone();
         cx.open_window(
             WindowOptions {
@@ -115,7 +161,16 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
-                let app = cx.new(|cx| SlackApp::new(profile_clone, bench_scroll, demo_send_clone, demo_tour, cx));
+                let app = cx.new(|cx| {
+                    SlackApp::new(
+                        profile_clone,
+                        backend_config_clone,
+                        bench_scroll,
+                        demo_send_clone,
+                        demo_tour,
+                        cx,
+                    )
+                });
                 let fh = app.read(cx).focus_handle.clone();
                 window.focus(&fh);
                 app

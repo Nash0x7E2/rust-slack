@@ -1,7 +1,11 @@
-use crate::app::{RightPane, SlackApp};
+use crate::app::{EmojiPickerTarget, RightPane, SlackApp};
+use crate::assets::has_dynamic_asset;
 use crate::components::{icon_btn, mono_icon, user_avatar};
-use crate::markdown::render_markdown_body;
-use fast_slack_core::{ChannelKind, SlackChannel, SlackMessage, reaction_emoji};
+use crate::markdown::{MrkdwnContext, render_slack_markdown};
+use fast_slack_core::{
+    ChannelKind, ResolvedEmoji, SlackChannel, SlackMessage, render_reaction_glyph,
+    resolve_shortcode,
+};
 use gpui::{Context, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px, rgb, rgba};
 
 impl SlackApp {
@@ -54,16 +58,38 @@ impl SlackApp {
                 ch.filter(|c| !c.active_huddle_users.is_empty() && !in_this_huddle),
                 |d, c| d.child(self.render_huddle_banner(c, cx)),
             )
-            // Optional error banner
+            // Optional error banner with dismiss button
             .when_some(self.status_error.as_deref(), |d, err| {
                 d.child(
                     div()
                         .px_5()
                         .py_1p5()
                         .bg(rgba(0xCD255333))
-                        .text_size(px(12.0))
-                        .text_color(rgb(0xFCA5A5))
-                        .child(err.to_string()),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(rgb(0xFCA5A5))
+                                .child(err.to_string()),
+                        )
+                        .child(
+                            div()
+                                .id("dismiss-error-btn")
+                                .px_1p5()
+                                .rounded(px(4.0))
+                                .text_size(px(12.0))
+                                .text_color(rgb(0xFCA5A5))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgba(0xFFFFFF18)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.status_error = None;
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        ),
                 )
             })
             // 3. Scrollable Message Feed
@@ -80,8 +106,60 @@ impl SlackApp {
                     .text_color(t.text_muted)
                     .child(typing_label.unwrap_or_default()),
             )
-            // 5. Slack-Exact Message Composer Card + bottom hint
-            .child(self.render_composer(window, cx))
+            // 5. Join Channel Bar (when previewing an unjoined public channel) OR Composer Card
+            .child(if ch.is_some_and(|c| !c.is_member && c.kind == ChannelKind::Public) {
+                let ch_name = ch.map(|c| c.name.clone()).unwrap_or_default();
+                div()
+                    .mx_5()
+                    .mb_4()
+                    .p_4()
+                    .rounded(px(10.0))
+                    .bg(t.surface_bg)
+                    .border_1()
+                    .border_color(t.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.text_primary)
+                                    .child(format!("You are viewing #{ch_name}")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .text_color(t.text_muted)
+                                    .child("Join the channel to read history and send messages."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("join-channel-btn")
+                            .px_4()
+                            .py_2()
+                            .rounded(px(6.0))
+                            .bg(t.send_green)
+                            .hover(|s| s.bg(t.send_green_hover))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0xFFFFFF))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.join_active_channel(cx);
+                            }))
+                            .child("Join Channel"),
+                    )
+                    .into_any_element()
+            } else {
+                self.render_composer(window, cx).into_any_element()
+            })
     }
 
     fn render_channel_header(
@@ -464,6 +542,35 @@ impl SlackApp {
                         .into_any_element(),
                 );
 
+                if c.has_more_history {
+                    elements.push(
+                        div()
+                            .px_5()
+                            .pb_3()
+                            .flex()
+                            .child(
+                                div()
+                                    .id("load-older-msgs-btn")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded(px(6.0))
+                                    .bg(t.surface_bg)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.link_blue)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.load_older_messages(cx);
+                                    }))
+                                    .child("Load older messages…"),
+                            )
+                            .into_any_element(),
+                    );
+                }
+
                 for msg in &c.messages {
                     if msg.date_label.as_str() != prev_date {
                         prev_date = msg.date_label.as_str();
@@ -579,6 +686,17 @@ impl SlackApp {
     ) -> impl IntoElement {
         let t = self.theme;
         let mid = msg.id.clone();
+        let ch_id = msg.channel_id.clone();
+        let is_own_message = msg.user_id == self.current_user_id && !msg.pending;
+        let is_editing = self
+            .editing_message
+            .as_ref()
+            .is_some_and(|(cid, id)| cid == &ch_id && id == &mid);
+        let md_ctx = MrkdwnContext {
+            users: &self.users,
+            channels: &self.channels,
+            custom_emojis: &self.custom_emojis,
+        };
         let short_time = msg
             .display_time
             .split_whitespace()
@@ -590,7 +708,6 @@ impl SlackApp {
                 .iter()
                 .any(|r| r.kind == kind && r.reacted_by_me)
         };
-        let thumbsup_reacted = reacted("thumbsup");
 
         div()
             .id(SharedString::from(format!("msg-{mid}")))
@@ -655,11 +772,77 @@ impl SlackApp {
                                         .text_size(px(12.0))
                                         .text_color(t.text_muted)
                                         .child(msg.display_time.clone()),
-                                ),
+                                )
+                                .when(msg.edited, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(t.text_muted)
+                                            .child("(edited)"),
+                                    )
+                                }),
                         )
                     })
                     .child({
-                        if let Some(meta) = msg.text.strip_prefix("[huddle]") {
+                        if is_editing {
+                            div()
+                                .mt_1()
+                                .p_2p5()
+                                .rounded(px(8.0))
+                                .bg(t.surface_bg)
+                                .border_1()
+                                .border_color(t.composer_border_focused)
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(self.edit_input.clone())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("edit-msg-cancel")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded(px(5.0))
+                                                .border_1()
+                                                .border_color(t.border)
+                                                .text_size(px(12.0))
+                                                .text_color(t.text_secondary)
+                                                .cursor_pointer()
+                                                .hover(|s| s.bg(t.surface_hover))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cancel_editing_message(cx);
+                                                }))
+                                                .child("Cancel"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("edit-msg-save")
+                                                .px_3()
+                                                .py_1()
+                                                .rounded(px(5.0))
+                                                .bg(t.send_green)
+                                                .hover(|s| s.bg(t.send_green_hover))
+                                                .text_size(px(12.0))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(0xFFFFFF))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let txt = this
+                                                        .edit_input
+                                                        .read(cx)
+                                                        .value()
+                                                        .to_string();
+                                                    this.submit_edit_message(txt, cx);
+                                                }))
+                                                .child("Save Changes"),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else if let Some(meta) = msg.text.strip_prefix("[huddle]") {
                             let details = meta.trim().to_string();
                             div()
                                 .mt_1()
@@ -720,7 +903,7 @@ impl SlackApp {
                                 .flex_col()
                                 .gap_1p5()
                                 .when(!clean_text.is_empty(), |d| {
-                                    d.child(render_markdown_body(&clean_text, t))
+                                    d.child(render_slack_markdown(&clean_text, &md_ctx, t))
                                 })
                                 .child(
                                     div()
@@ -746,10 +929,78 @@ impl SlackApp {
                                 )
                                 .into_any_element()
                         } else {
-                            render_markdown_body(&msg.text, t).into_any_element()
+                            render_slack_markdown(&msg.text, &md_ctx, t).into_any_element()
                         }
                     })
+                    .when(!msg.files.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt_1()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(msg.files.iter().map(|f| {
+                                    let url_opt = f.url.clone();
+                                    let kb = (f.size as f64 / 1024.0).max(0.1);
+                                    let size_label = if kb >= 1024.0 {
+                                        format!("{:.1} MB", kb / 1024.0)
+                                    } else {
+                                        format!("{kb:.0} KB")
+                                    };
+                                    div()
+                                        .id(SharedString::from(format!("file-card-{}", f.id)))
+                                        .max_w(px(360.0))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(8.0))
+                                        .bg(t.surface_bg)
+                                        .border_1()
+                                        .border_color(t.border)
+                                        .hover(|s| s.bg(t.surface_hover))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(url) = &url_opt {
+                                                cx.open_url(url);
+                                            }
+                                        })
+                                        .child(mono_icon("icons/files.svg", 16.0, t.link_blue))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(t.text_primary)
+                                                        .truncate()
+                                                        .child(f.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(t.text_muted)
+                                                        .child(format!(
+                                                            "{} · {size_label}",
+                                                            if f.mimetype.is_empty() {
+                                                                "File"
+                                                            } else {
+                                                                &f.mimetype
+                                                            }
+                                                        )),
+                                                ),
+                                        )
+                                })),
+                        )
+                    })
                     .when(!msg.reactions.is_empty(), |d| {
+                        let add_ch = ch_id.clone();
+                        let add_mid = mid.clone();
                         d.child(
                             div()
                                 .mt_1()
@@ -761,6 +1012,14 @@ impl SlackApp {
                                     let r_mid = mid.clone();
                                     let r_kind = r.kind.clone();
                                     let r_me = r.reacted_by_me;
+                                    let custom_img_key = match resolve_shortcode(&r.kind, &self.custom_emojis) {
+                                        Some(ResolvedEmoji::CustomImage { name, .. }) => {
+                                            let key = format!("remote/emoji/{name}");
+                                            has_dynamic_asset(&key).then_some(key)
+                                        }
+                                        _ => None,
+                                    };
+                                    let glyph = render_reaction_glyph(&r.kind, &self.custom_emojis);
                                     div()
                                         .id(SharedString::from(format!("react-{r_mid}-{r_kind}")))
                                         .h(px(24.0))
@@ -779,6 +1038,7 @@ impl SlackApp {
                                         })
                                         .flex()
                                         .items_center()
+                                        .gap_1()
                                         .text_size(px(12.0))
                                         .text_color(t.text_primary)
                                         .cursor_pointer()
@@ -790,8 +1050,43 @@ impl SlackApp {
                                                 cx,
                                             );
                                         }))
-                                        .child(format!("{} {}", reaction_emoji(&r.kind), r.count))
-                                })),
+                                        .child(if let Some(key) = custom_img_key {
+                                            img(SharedString::from(key))
+                                                .size(px(15.0))
+                                                .object_fit(ObjectFit::Contain)
+                                                .into_any_element()
+                                        } else {
+                                            div().child(glyph).into_any_element()
+                                        })
+                                        .child(r.count.to_string())
+                                }))
+                                // Inline `+` reaction chip opens the full searchable Emoji Picker
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("react-add-{mid}")))
+                                        .h(px(24.0))
+                                        .px_2()
+                                        .rounded_full()
+                                        .bg(t.reaction_bg)
+                                        .border_1()
+                                        .border_color(t.border_subtle)
+                                        .hover(|s| s.bg(t.surface_hover))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_emoji_picker(
+                                                EmojiPickerTarget::Reaction {
+                                                    channel_id: add_ch.clone(),
+                                                    message_id: add_mid.clone(),
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(mono_icon("icons/smile.svg", 13.0, t.text_muted)),
+                                ),
                         )
                     })
                     .when(msg.reply_count > 0, |d| {
@@ -868,18 +1163,38 @@ impl SlackApp {
                     .gap_0p5()
                     .opacity(0.0)
                     .group_hover("msg-row", |s| s.opacity(1.0))
-                    .child(self.hover_react_btn(&mid, "check", "✅", reacted("check"), cx))
+                    .child(self.hover_react_btn(
+                        &mid,
+                        "white_check_mark",
+                        "✅",
+                        reacted("white_check_mark"),
+                        cx,
+                    ))
                     .child(self.hover_react_btn(&mid, "eyes", "👀", reacted("eyes"), cx))
                     .child(self.hover_react_btn(&mid, "rocket", "🚀", reacted("rocket"), cx))
-                    .child(self.hover_icon_btn(
-                        &mid,
-                        "smile",
-                        "icons/smile.svg",
-                        cx,
-                        move |this, mid, cx| {
-                            this.toggle_reaction(mid, "thumbsup".into(), thumbsup_reacted, cx);
-                        },
-                    ))
+                    .child({
+                        let picker_ch = ch_id.clone();
+                        let picker_mid = mid.clone();
+                        icon_btn(
+                            SharedString::from(format!("hact-{mid}-smile")),
+                            "icons/smile.svg",
+                            28.0,
+                            15.0,
+                            6.0,
+                            t.text_secondary,
+                            t.surface_hover,
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_emoji_picker(
+                                EmojiPickerTarget::Reaction {
+                                    channel_id: picker_ch.clone(),
+                                    message_id: picker_mid.clone(),
+                                },
+                                window,
+                                cx,
+                            );
+                        }))
+                    })
                     .child(self.hover_icon_btn(
                         &mid,
                         "reply",
@@ -889,13 +1204,44 @@ impl SlackApp {
                             this.open_thread(mid, cx);
                         },
                     ))
-                    .child(self.hover_icon_btn(
-                        &mid,
-                        "save",
-                        "icons/bookmark.svg",
-                        cx,
-                        |_this, _mid, _cx| {},
-                    )),
+                    .when(is_own_message, |d| {
+                        let edit_mid = mid.clone();
+                        let edit_txt = msg.text.clone();
+                        let del_mid = mid.clone();
+                        d.child(
+                            icon_btn(
+                                SharedString::from(format!("hact-{mid}-edit")),
+                                "icons/edit.svg",
+                                28.0,
+                                14.0,
+                                6.0,
+                                t.text_secondary,
+                                t.surface_hover,
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_editing_message(
+                                    edit_mid.clone(),
+                                    edit_txt.clone(),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                        )
+                        .child(
+                            icon_btn(
+                                SharedString::from(format!("hact-{mid}-delete")),
+                                "icons/trash.svg",
+                                28.0,
+                                14.0,
+                                6.0,
+                                rgb(0xF87171),
+                                rgba(0xCD255333),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_message(del_mid.clone(), cx);
+                            })),
+                        )
+                    }),
             )
     }
 

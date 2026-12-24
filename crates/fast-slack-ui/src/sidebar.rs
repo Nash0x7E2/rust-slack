@@ -275,7 +275,7 @@ impl SlackApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t.sidebar_hover))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_quick_switcher(window, cx);
+                                        this.open_create_channel_modal(window, cx);
                                     }))
                                     .child(
                                         div()

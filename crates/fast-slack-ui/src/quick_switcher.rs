@@ -26,8 +26,45 @@ impl SlackApp {
             .channels
             .iter()
             .filter(|c| channel_matches_query(c, &query))
-            .take(10)
+            .take(8)
             .collect();
+        let matching_users: Vec<(&String, &fast_slack_core::UserProfile)> = if !query.is_empty() {
+            self.users
+                .iter()
+                .filter(|(id, u)| {
+                    *id != "USLACKBOT"
+                        && (u.name.to_lowercase().contains(&query)
+                            || u.handle.to_lowercase().contains(&query))
+                })
+                .take(4)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let matching_messages: Vec<(String, String, String, String)> = if query.len() >= 2 {
+            let mut hits = Vec::new();
+            for ch in &self.channels {
+                for m in ch.messages.iter().rev() {
+                    if m.text.to_lowercase().contains(&query) {
+                        hits.push((
+                            ch.id.clone(),
+                            ch.name.clone(),
+                            m.author_name.clone(),
+                            m.text.clone(),
+                        ));
+                        if hits.len() >= 5 {
+                            break;
+                        }
+                    }
+                }
+                if hits.len() >= 5 {
+                    break;
+                }
+            }
+            hits
+        } else {
+            Vec::new()
+        };
         let t = self.theme;
 
         div()
@@ -133,6 +170,88 @@ impl SlackApp {
                                     )
                             })),
                     )
+                    .when(!matching_users.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px_4()
+                                .pt_1()
+                                .pb_1()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t.text_muted)
+                                .child("PEOPLE (OPEN DM)"),
+                        )
+                        .children(matching_users.into_iter().map(|(uid, u)| {
+                            let uid_owned = uid.clone();
+                            div()
+                                .id(SharedString::from(format!("qs-user-{uid}")))
+                                .px_4()
+                                .h(px(32.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.sidebar_active).text_color(rgb(0xFFFFFF)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_dm_with_user(uid_owned.clone(), cx);
+                                    this.close_quick_switcher(cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .text_color(t.text_primary)
+                                        .child(u.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(t.text_muted)
+                                        .child(format!("@{}", u.handle)),
+                                )
+                        }))
+                    })
+                    .when(!matching_messages.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px_4()
+                                .pt_1p5()
+                                .pb_1()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t.text_muted)
+                                .child("MESSAGES"),
+                        )
+                        .children(matching_messages.into_iter().enumerate().map(
+                            |(idx, (cid, ch_name, author, body))| {
+                                div()
+                                    .id(SharedString::from(format!("qs-msg-{idx}-{cid}")))
+                                    .px_4()
+                                    .py_1()
+                                    .flex()
+                                    .flex_col()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.sidebar_active))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_channel(cid.clone(), cx);
+                                        this.close_quick_switcher(cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text_muted)
+                                            .child(format!("{author} in #{ch_name}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(t.text_primary)
+                                            .truncate()
+                                            .child(body),
+                                    )
+                            },
+                        ))
+                    })
                     .child(
                         div()
                             .h(px(32.0))
@@ -168,6 +287,8 @@ mod tests {
             name: name.into(),
             topic: String::new(),
             starred: false,
+            is_member: true,
+            has_more_history: false,
             member_ids: Vec::new(),
             unread_count: 0,
             messages: Vec::new(),

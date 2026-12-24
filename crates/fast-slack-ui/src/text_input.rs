@@ -64,6 +64,25 @@ impl SlackTextInput {
         cx.notify();
     }
 
+    pub fn set_value(&mut self, value: String, cx: &mut Context<Self>) {
+        self.cursor_byte = value.len();
+        self.value = value;
+        let text = self.value.clone();
+        cx.emit(TextInputEvent::Changed(text));
+        cx.notify();
+    }
+
+    pub fn replace_tail_from(&mut self, start_byte: usize, replacement: &str, cx: &mut Context<Self>) {
+        if start_byte <= self.value.len() && self.value.is_char_boundary(start_byte) {
+            self.value.truncate(start_byte);
+            self.value.push_str(replacement);
+            self.cursor_byte = self.value.len();
+            let text = self.value.clone();
+            cx.emit(TextInputEvent::Changed(text));
+            cx.notify();
+        }
+    }
+
     pub fn insert_str(&mut self, s: &str, cx: &mut Context<Self>) {
         let idx = self.cursor_byte.min(self.value.len());
         self.value.insert_str(idx, s);

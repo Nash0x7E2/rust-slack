@@ -1,8 +1,10 @@
+use crate::assets::register_dynamic_asset;
 use crate::text_input::{SlackTextInput, TextInputEvent};
 use crate::theme::SlackTheme;
 use fast_slack_core::{
-    BackendCommand, BackendHandle, BackendUpdate, CanvasBlock, ChannelKind, SlackChannel,
-    SlackMessage, UserProfile, WorkspaceInfo, spawn_backend,
+    BackendCommand, BackendConfig, BackendHandle, BackendUpdate, CanvasBlock, ChannelKind,
+    EmojiCategory, EmojiSkinTone, MessageReaction, SlackChannel, SlackMessage, UserProfile,
+    WorkspaceInfo, spawn_backend_with_config,
 };
 use fast_slack_huddle::HuddleSnapshot;
 use gpui::{
@@ -29,6 +31,16 @@ pub enum RightPane {
     Huddle,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmojiPickerTarget {
+    Composer,
+    ThreadComposer,
+    Reaction {
+        channel_id: String,
+        message_id: String,
+    },
+}
+
 pub struct SlackApp {
     pub theme: SlackTheme,
     pub backend: BackendHandle,
@@ -52,6 +64,14 @@ pub struct SlackApp {
     pub profile_menu_open: bool,
     pub quick_switcher_open: bool,
     pub show_perf_hud: bool,
+    pub emoji_picker_target: Option<EmojiPickerTarget>,
+    pub emoji_category: EmojiCategory,
+    pub emoji_skin_tone: EmojiSkinTone,
+    pub create_channel_open: bool,
+    pub new_channel_private: bool,
+
+    // Inline message edit state: (channel_id, message_id)
+    pub editing_message: Option<(String, String)>,
 
     // Collapsible sidebar sections
     pub starred_open: bool,
@@ -61,9 +81,10 @@ pub struct SlackApp {
     // Right contextual split pane
     pub right_pane: RightPane,
 
-    // Live synced Stream state
+    // Live synced state
     pub users: HashMap<String, UserProfile>,
     pub channels: Vec<SlackChannel>,
+    pub custom_emojis: HashMap<String, String>,
     pub typing_users: HashMap<String, HashSet<String>>, // channel_id -> user_ids
     pub active_huddle: Option<HuddleSnapshot>,
 
@@ -72,6 +93,9 @@ pub struct SlackApp {
     pub thread_input: Entity<SlackTextInput>,
     pub canvas_input: Entity<SlackTextInput>,
     pub switcher_input: Entity<SlackTextInput>,
+    pub emoji_search_input: Entity<SlackTextInput>,
+    pub edit_input: Entity<SlackTextInput>,
+    pub new_channel_input: Entity<SlackTextInput>,
     pub feed_scroll: ScrollHandle,
     pub sidebar_scroll: ScrollHandle,
 
@@ -87,12 +111,13 @@ pub struct SlackApp {
 impl SlackApp {
     pub fn new(
         initial_user_id: String,
+        backend_config: BackendConfig,
         bench_scroll: bool,
         demo_send: Option<(u64, String)>,
         demo_tour: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let backend = spawn_backend(initial_user_id.clone());
+        let backend = spawn_backend_with_config(backend_config);
         let focus_handle = cx.focus_handle();
 
         let composer_input =
@@ -101,7 +126,11 @@ impl SlackApp {
         let canvas_input =
             cx.new(|cx| SlackTextInput::new("Add a checklist item to Canvas...", false, cx));
         let switcher_input =
-            cx.new(|cx| SlackTextInput::new("Jump to channel, group, or DM...", false, cx));
+            cx.new(|cx| SlackTextInput::new("Jump to channel, DM, or search messages...", false, cx));
+        let emoji_search_input =
+            cx.new(|cx| SlackTextInput::new("Search all 1,850+ emojis (e.g. crab, rocket)...", false, cx));
+        let edit_input = cx.new(|cx| SlackTextInput::new("Edit message...", true, cx));
+        let new_channel_input = cx.new(|cx| SlackTextInput::new("e.g. rust-testing", false, cx));
 
         // Subscribe to composer events
         cx.subscribe(&composer_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
@@ -141,6 +170,33 @@ impl SlackApp {
                         this.close_quick_switcher(cx);
                     }
                 }
+            }
+        })
+        .detach();
+
+        cx.subscribe(&emoji_search_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
+            match ev {
+                TextInputEvent::Changed(_) => cx.notify(),
+                TextInputEvent::Escape => this.close_emoji_picker(cx),
+                TextInputEvent::Submitted(_) => {}
+            }
+        })
+        .detach();
+
+        cx.subscribe(&edit_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
+            match ev {
+                TextInputEvent::Submitted(text) => this.submit_edit_message(text.clone(), cx),
+                TextInputEvent::Escape => this.cancel_editing_message(cx),
+                TextInputEvent::Changed(_) => cx.notify(),
+            }
+        })
+        .detach();
+
+        cx.subscribe(&new_channel_input, |this: &mut Self, _, ev: &TextInputEvent, cx| {
+            match ev {
+                TextInputEvent::Submitted(name) => this.submit_create_channel(name.clone(), cx),
+                TextInputEvent::Escape => this.close_create_channel_modal(cx),
+                TextInputEvent::Changed(_) => cx.notify(),
             }
         })
         .detach();
@@ -254,6 +310,8 @@ impl SlackApp {
                                 parent_id: None,
                                 reply_count: 0,
                                 reactions: Vec::new(),
+                                files: Vec::new(),
+                                edited: false,
                                 pending: false,
                             });
                         }
@@ -378,18 +436,28 @@ impl SlackApp {
             profile_menu_open: false,
             quick_switcher_open: false,
             show_perf_hud: bench_scroll,
+            emoji_picker_target: None,
+            emoji_category: EmojiCategory::Frequent,
+            emoji_skin_tone: EmojiSkinTone::Default,
+            create_channel_open: false,
+            new_channel_private: false,
+            editing_message: None,
             starred_open: true,
             channels_open: true,
             dms_open: true,
             right_pane: RightPane::None,
             users: HashMap::new(),
             channels: Vec::new(),
+            custom_emojis: HashMap::new(),
             typing_users: HashMap::new(),
             active_huddle: None,
             composer_input,
             thread_input,
             canvas_input,
             switcher_input,
+            emoji_search_input,
+            edit_input,
+            new_channel_input,
             feed_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             last_typing_sent: None,
@@ -409,22 +477,103 @@ impl SlackApp {
                 self.connection_id = Some(connection_id);
                 self.status_error = None;
             }
+            BackendUpdate::WorkspacesUpdated(workspaces) => {
+                if !workspaces.is_empty() {
+                    self.active_workspace_id = workspaces[0].id.clone();
+                    self.workspaces = workspaces;
+                }
+            }
             BackendUpdate::SyncedState { users, channels } => {
                 self.users = users;
                 self.channels = channels;
-                // Keep active channel if present, otherwise pick dm-neevash-deven, dm-alice-bob, or first channel
+                // Keep active channel if present, otherwise pick dm-neevash-deven, dm-alice-bob, #general, or first channel
                 if !self.channels.iter().any(|c| c.id == self.active_channel_id)
                     && let Some(first) = self
                         .channels
                         .iter()
                         .find(|c| c.id == "dm-neevash-deven")
                         .or_else(|| self.channels.iter().find(|c| c.id == "dm-alice-bob"))
+                        .or_else(|| self.channels.iter().find(|c| c.name == "general"))
                         .or_else(|| self.channels.first())
                 {
                     self.active_channel_id = first.id.clone();
+                    self.active_workspace_id = first.workspace_id.clone();
                 }
                 self.sync_composer_placeholder(cx);
                 self.feed_scroll.scroll_to_bottom();
+            }
+            BackendUpdate::ChannelMessagesLoaded {
+                channel_id,
+                messages,
+                has_more,
+            } => {
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    ch.messages = messages;
+                    ch.has_more_history = has_more;
+                    if channel_id == self.active_channel_id {
+                        self.feed_scroll.scroll_to_bottom();
+                    }
+                }
+            }
+            BackendUpdate::ChannelHistoryPrepended {
+                channel_id,
+                messages,
+                has_more,
+            } => {
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    let existing_ids: HashSet<String> =
+                        ch.messages.iter().map(|m| m.id.clone()).collect();
+                    let mut older: Vec<SlackMessage> = messages
+                        .into_iter()
+                        .filter(|m| !existing_ids.contains(&m.id))
+                        .collect();
+                    older.append(&mut ch.messages);
+                    ch.messages = older;
+                    ch.has_more_history = has_more;
+                }
+            }
+            BackendUpdate::MessageDeleted {
+                channel_id,
+                message_id,
+            } => {
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    ch.messages.retain(|m| m.id != message_id);
+                    for replies in ch.threads.values_mut() {
+                        replies.retain(|m| m.id != message_id);
+                    }
+                }
+            }
+            BackendUpdate::CustomEmojisLoaded(map) => {
+                self.custom_emojis = map;
+            }
+            BackendUpdate::RemoteAssetLoaded { key, bytes } => {
+                register_dynamic_asset(key, bytes);
+            }
+            BackendUpdate::ChannelUpserted(new_ch) => {
+                let cid = new_ch.id.clone();
+                if let Some(existing) = self.channels.iter_mut().find(|c| c.id == cid) {
+                    *existing = new_ch;
+                } else {
+                    self.channels.push(new_ch);
+                    self.channels.sort_by_cached_key(|c| c.name.to_lowercase());
+                }
+                self.select_channel(cid, cx);
+            }
+            BackendUpdate::ChannelRenamed {
+                channel_id,
+                new_name,
+            } => {
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    ch.name = new_name;
+                    if channel_id == self.active_channel_id {
+                        self.sync_composer_placeholder(cx);
+                    }
+                }
+            }
+            BackendUpdate::ChannelJoined { channel_id } => {
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    ch.is_member = true;
+                }
             }
             BackendUpdate::MessageReceived {
                 channel_id,
@@ -435,17 +584,27 @@ impl SlackApp {
                     if let Some(parent_id) = &message.parent_id {
                         let replies = ch.threads.entry(parent_id.clone()).or_default();
                         if !replies.iter().any(|m| m.id == message.id) {
-                            // Remove matching optimistic pending message
-                            replies.retain(|m| !(m.pending && m.text == message.text && m.user_id == message.user_id));
+                            // Remove matching optimistic pending message (also handles Slack emoji normalization e.g. 🦀 -> :crab:)
+                            if let Some(pos) = replies.iter().position(|m| {
+                                m.pending && m.user_id == message.user_id && m.text == message.text
+                            }).or_else(|| {
+                                replies.iter().position(|m| m.pending && m.user_id == message.user_id)
+                            }) {
+                                replies.remove(pos);
+                            }
                             replies.push(message.clone());
                         }
                         if let Some(parent) = ch.messages.iter_mut().find(|m| m.id == *parent_id) {
                             parent.reply_count = parent.reply_count.max(replies.len() as u32);
                         }
                     } else {
-                        ch.messages.retain(|m| {
-                            !(m.pending && m.text == message.text && m.user_id == message.user_id)
-                        });
+                        if let Some(pos) = ch.messages.iter().position(|m| {
+                            m.pending && m.user_id == message.user_id && m.text == message.text
+                        }).or_else(|| {
+                            ch.messages.iter().position(|m| m.pending && m.user_id == message.user_id)
+                        }) {
+                            ch.messages.remove(pos);
+                        }
                         if let Some(existing) = ch.messages.iter_mut().find(|m| m.id == message.id) {
                             *existing = message;
                         } else {
@@ -475,6 +634,55 @@ impl SlackApp {
                         && let Some(existing) = replies.iter_mut().find(|m| m.id == message.id)
                     {
                         *existing = message;
+                    }
+                }
+            }
+            BackendUpdate::ReactionToggled {
+                channel_id,
+                message_id,
+                reaction,
+                user_id,
+                added,
+            } => {
+                let is_me = user_id == self.current_user_id;
+                if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+                    let apply = |msg: &mut SlackMessage| {
+                        if let Some(r) = msg.reactions.iter_mut().find(|r| r.kind == reaction) {
+                            if added {
+                                if is_me && r.reacted_by_me {
+                                    return;
+                                }
+                                r.count = r.count.saturating_add(1);
+                                if is_me {
+                                    r.reacted_by_me = true;
+                                }
+                            } else {
+                                if is_me && !r.reacted_by_me {
+                                    return;
+                                }
+                                r.count = r.count.saturating_sub(1);
+                                if is_me {
+                                    r.reacted_by_me = false;
+                                }
+                            }
+                        } else if added {
+                            msg.reactions.push(MessageReaction {
+                                kind: reaction.clone(),
+                                count: 1,
+                                reacted_by_me: is_me,
+                            });
+                            msg.reactions.sort_by(|a, b| a.kind.cmp(&b.kind));
+                        }
+                        msg.reactions.retain(|r| r.count > 0);
+                    };
+
+                    if let Some(msg) = ch.messages.iter_mut().find(|m| m.id == message_id) {
+                        apply(msg);
+                    }
+                    for replies in ch.threads.values_mut() {
+                        if let Some(msg) = replies.iter_mut().find(|m| m.id == message_id) {
+                            apply(msg);
+                        }
                     }
                 }
             }
@@ -538,6 +746,9 @@ impl SlackApp {
             &self.thread_input,
             &self.canvas_input,
             &self.switcher_input,
+            &self.emoji_search_input,
+            &self.edit_input,
+            &self.new_channel_input,
         ] {
             inp.update(cx, |i, cx| {
                 i.set_colors(t.text_primary, t.text_muted, t.link_blue, cx);
@@ -761,8 +972,227 @@ impl SlackApp {
             parent_id,
             reply_count: 0,
             reactions: Vec::new(),
+            files: Vec::new(),
+            edited: false,
             pending: true,
         }
+    }
+
+    pub fn open_emoji_picker(
+        &mut self,
+        target: EmojiPickerTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.emoji_picker_target = Some(target);
+        self.emoji_search_input.update(cx, |i, cx| i.clear(cx));
+        let fh = self.emoji_search_input.read(cx).focus_handle(cx);
+        window.focus(&fh);
+        cx.notify();
+    }
+
+    pub fn close_emoji_picker(&mut self, cx: &mut Context<Self>) {
+        self.emoji_picker_target = None;
+        self.emoji_search_input.update(cx, |i, cx| i.clear(cx));
+        cx.notify();
+    }
+
+    pub fn pick_emoji(
+        &mut self,
+        shortcode: String,
+        glyph: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.emoji_picker_target.take() else {
+            return;
+        };
+        self.emoji_search_input.update(cx, |i, cx| i.clear(cx));
+
+        match target {
+            EmojiPickerTarget::Composer => {
+                let to_insert = if glyph.starts_with(':') {
+                    format!("{glyph} ")
+                } else {
+                    glyph
+                };
+                self.composer_input.update(cx, |inp, cx| {
+                    inp.insert_str(&to_insert, cx);
+                });
+                let fh = self.composer_input.read(cx).focus_handle(cx);
+                window.focus(&fh);
+            }
+            EmojiPickerTarget::ThreadComposer => {
+                let to_insert = if glyph.starts_with(':') {
+                    format!("{glyph} ")
+                } else {
+                    glyph
+                };
+                self.thread_input.update(cx, |inp, cx| {
+                    inp.insert_str(&to_insert, cx);
+                });
+                let fh = self.thread_input.read(cx).focus_handle(cx);
+                window.focus(&fh);
+            }
+            EmojiPickerTarget::Reaction {
+                channel_id,
+                message_id,
+            } => {
+                let currently_reacted = self
+                    .channels
+                    .iter()
+                    .find(|c| c.id == channel_id)
+                    .and_then(|c| {
+                        c.messages
+                            .iter()
+                            .chain(c.threads.values().flatten())
+                            .find(|m| m.id == message_id)
+                    })
+                    .is_some_and(|m| {
+                        m.reactions
+                            .iter()
+                            .any(|r| r.kind == shortcode && r.reacted_by_me)
+                    });
+                self.backend.send(BackendCommand::ToggleReaction {
+                    channel_id,
+                    message_id,
+                    reaction_type: shortcode,
+                    currently_reacted,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn start_editing_message(
+        &mut self,
+        message_id: String,
+        current_text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_message = Some((self.active_channel_id.clone(), message_id));
+        self.edit_input
+            .update(cx, |inp, cx| inp.set_value(current_text, cx));
+        let fh = self.edit_input.read(cx).focus_handle(cx);
+        window.focus(&fh);
+        cx.notify();
+    }
+
+    pub fn cancel_editing_message(&mut self, cx: &mut Context<Self>) {
+        self.editing_message = None;
+        self.edit_input.update(cx, |inp, cx| inp.clear(cx));
+        cx.notify();
+    }
+
+    pub fn submit_edit_message(&mut self, new_text: String, cx: &mut Context<Self>) {
+        let Some((channel_id, message_id)) = self.editing_message.take() else {
+            return;
+        };
+        let trimmed = new_text.trim().to_string();
+        if trimmed.is_empty() {
+            cx.notify();
+            return;
+        }
+        if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+            if let Some(m) = ch.messages.iter_mut().find(|m| m.id == message_id) {
+                m.text = trimmed.clone();
+                m.edited = true;
+            }
+            for replies in ch.threads.values_mut() {
+                if let Some(m) = replies.iter_mut().find(|m| m.id == message_id) {
+                    m.text = trimmed.clone();
+                    m.edited = true;
+                }
+            }
+        }
+        self.backend.send(BackendCommand::EditMessage {
+            channel_id,
+            message_id,
+            text: trimmed,
+        });
+        cx.notify();
+    }
+
+    pub fn delete_message(&mut self, message_id: String, cx: &mut Context<Self>) {
+        let channel_id = self.active_channel_id.clone();
+        if let Some(ch) = self.channels.iter_mut().find(|c| c.id == channel_id) {
+            ch.messages.retain(|m| m.id != message_id);
+            for replies in ch.threads.values_mut() {
+                replies.retain(|m| m.id != message_id);
+            }
+        }
+        self.backend.send(BackendCommand::DeleteMessage {
+            channel_id,
+            message_id,
+        });
+        cx.notify();
+    }
+
+    pub fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        let channel_id = self.active_channel_id.clone();
+        self.backend
+            .send(BackendCommand::LoadOlderMessages { channel_id });
+        cx.notify();
+    }
+
+    pub fn join_active_channel(&mut self, cx: &mut Context<Self>) {
+        let channel_id = self.active_channel_id.clone();
+        self.backend.send(BackendCommand::JoinChannel { channel_id });
+        cx.notify();
+    }
+
+    pub fn open_create_channel_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.create_channel_open = true;
+        self.new_channel_private = false;
+        self.new_channel_input.update(cx, |i, cx| i.clear(cx));
+        let fh = self.new_channel_input.read(cx).focus_handle(cx);
+        window.focus(&fh);
+        cx.notify();
+    }
+
+    pub fn close_create_channel_modal(&mut self, cx: &mut Context<Self>) {
+        self.create_channel_open = false;
+        self.new_channel_input.update(cx, |i, cx| i.clear(cx));
+        cx.notify();
+    }
+
+    pub fn submit_create_channel(&mut self, raw_name: String, cx: &mut Context<Self>) {
+        let slug: String = raw_name
+            .trim()
+            .trim_start_matches('#')
+            .to_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        if slug.is_empty() {
+            return;
+        }
+        let is_private = self.new_channel_private;
+        self.close_create_channel_modal(cx);
+        self.backend.send(BackendCommand::CreateChannel {
+            name: slug,
+            is_private,
+        });
+    }
+
+    pub fn open_dm_with_user(&mut self, user_id: String, cx: &mut Context<Self>) {
+        if let Some(existing) = self.channels.iter().find(|c| {
+            c.kind == ChannelKind::Dm
+                && c.dm_peer_id(&self.current_user_id) == Some(user_id.as_str())
+        }) {
+            let cid = existing.id.clone();
+            self.select_channel(cid, cx);
+            return;
+        }
+        self.backend.send(BackendCommand::OpenDm { user_id });
+        cx.notify();
     }
 
     pub fn open_thread(&mut self, parent_message_id: String, cx: &mut Context<Self>) {
@@ -893,6 +1323,15 @@ impl SlackApp {
             if self.quick_switcher_open {
                 self.close_quick_switcher(cx);
             }
+            if self.emoji_picker_target.is_some() {
+                self.close_emoji_picker(cx);
+            }
+            if self.create_channel_open {
+                self.close_create_channel_modal(cx);
+            }
+            if self.editing_message.is_some() {
+                self.cancel_editing_message(cx);
+            }
             self.workspace_menu_open = false;
             self.profile_menu_open = false;
             cx.notify();
@@ -985,6 +1424,12 @@ impl Render for SlackApp {
             })
             .when(self.quick_switcher_open, |d| {
                 d.child(self.render_quick_switcher(cx))
+            })
+            .when(self.emoji_picker_target.is_some(), |d| {
+                d.child(self.render_emoji_picker(cx))
+            })
+            .when(self.create_channel_open, |d| {
+                d.child(self.render_create_channel_modal(cx))
             })
     }
 }

@@ -1,4 +1,4 @@
-use crate::app::{RightPane, SlackApp};
+use crate::app::{EmojiPickerTarget, RightPane, SlackApp};
 use crate::components::{icon_btn, mono_icon, user_avatar};
 use fast_slack_core::{BackendCommand, ChannelKind};
 use gpui::{Context, FontWeight, div, prelude::*, px, rgb, rgba};
@@ -162,7 +162,24 @@ impl SlackApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(mono_icon("icons/smile.svg", 15.0, t.text_muted))
+                                    .child(
+                                        icon_btn(
+                                            "thread-smile-btn",
+                                            "icons/smile.svg",
+                                            26.0,
+                                            15.0,
+                                            4.0,
+                                            t.text_muted,
+                                            t.surface_hover,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_emoji_picker(
+                                                EmojiPickerTarget::ThreadComposer,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
                                     .child(mono_icon("icons/at.svg", 15.0, t.text_muted)),
                             )
                             .child(

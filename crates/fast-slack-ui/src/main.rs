@@ -1,6 +1,8 @@
+mod activity_view;
 mod app;
 mod assets;
 mod auth_screen;
+mod channel_details;
 mod components;
 mod composer;
 mod emoji_picker;
@@ -10,6 +12,7 @@ mod message_feed;
 mod quick_switcher;
 mod rail;
 mod right_pane;
+mod search_pane;
 mod sidebar;
 mod text_input;
 mod theme;

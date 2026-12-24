@@ -1,10 +1,13 @@
 pub mod auth;
+pub mod channels;
 pub mod client;
 pub mod files;
 pub mod models;
 pub mod oauth;
+pub mod search;
 
 pub use auth::{SlackCredentials, SlackTokenMode};
+pub use channels::*;
 pub use client::SlackApiClient;
 pub use files::{
     CompleteUploadFile, CompleteUploadResponse, DEFAULT_MAX_THUMB_BYTES, ParsedBlockCard,
@@ -13,3 +16,4 @@ pub use files::{
     parse_message_unfurls_and_blocks, parse_unfurls,
 };
 pub use models::*;
+pub use search::*;

@@ -58,12 +58,10 @@ impl SlackApp {
         };
 
         div()
-            .w(px(260.0)) // Exact Slack IA4 sidebar default width
+            .w(px(self.sidebar_width))
             .h_full()
             .flex_none()
             .bg(t.sidebar_bg)
-            .border_r_1()
-            .border_color(t.sidebar_border)
             .flex()
             .flex_col()
             .justify_between()
@@ -409,12 +407,10 @@ impl SlackApp {
             .collect();
 
         div()
-            .w(px(280.0))
+            .w(px(self.sidebar_width))
             .h_full()
             .flex_none()
             .bg(t.sidebar_bg)
-            .border_r_1()
-            .border_color(t.sidebar_border)
             .flex()
             .flex_col()
             // Top header: "Direct messages" + Unreads switch + Compose button

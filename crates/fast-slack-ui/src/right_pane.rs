@@ -12,12 +12,10 @@ impl SlackApp {
 
         if self.right_pane == RightPane::Search {
             return div()
-                .w(px(420.0))
+                .w(px(self.right_pane_width))
                 .h_full()
                 .flex_none()
                 .bg(t.canvas_bg)
-                .border_l_1()
-                .border_color(t.border_subtle)
                 .child(self.render_server_search_pane(cx))
                 .into_any_element();
         }
@@ -32,12 +30,10 @@ impl SlackApp {
             matches!(self.right_pane, RightPane::Thread(_) | RightPane::Canvas);
 
         div()
-            .w(px(400.0)) // Slack Desktop right pane default width
+            .w(px(self.right_pane_width))
             .h_full()
             .flex_none()
             .bg(t.canvas_bg)
-            .border_l_1()
-            .border_color(t.border_subtle)
             .flex()
             .flex_col()
             // Right pane header (49px matching main channel header)

@@ -30,8 +30,9 @@ use fast_slack_core::{
     UserProfile, WorkspaceAccount, WorkspaceInfo, spawn_backend,
 };
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Window,
-    div, prelude::*, px, rgb, rgba,
+    ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle, Window, div, prelude::*, px, rgb,
+    rgba,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -44,6 +45,26 @@ const MAX_NAV_HISTORY: usize = 50;
 const MAX_SEARCH_HITS: usize = 100;
 const MAX_CACHED_CHANNEL_META: usize = 16;
 const MAX_IN_MEMORY_MESSAGES: usize = 400;
+const DEFAULT_SIDEBAR_WIDTH: f32 = 260.0;
+const MIN_SIDEBAR_WIDTH: f32 = 180.0;
+const MAX_SIDEBAR_WIDTH: f32 = 520.0;
+const DEFAULT_RIGHT_PANE_WIDTH: f32 = 400.0;
+const MIN_RIGHT_PANE_WIDTH: f32 = 260.0;
+const MAX_RIGHT_PANE_WIDTH: f32 = 680.0;
+const MIN_CENTER_STAGE_WIDTH: f32 = 300.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitterKind {
+    Sidebar,
+    RightPane,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SplitterDrag {
+    pub kind: SplitterKind,
+    pub start_x: f32,
+    pub start_width: f32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
@@ -142,11 +163,14 @@ pub struct SlackApp {
     pub thread_ac_dismissed: bool,
     pub thread_reply_broadcast: bool,
 
-    // Collapsible sidebar sections & DMs filter
+    // Collapsible sidebar sections, DMs filter & resizable section splitters
     pub starred_open: bool,
     pub channels_open: bool,
     pub dms_open: bool,
     pub dms_unreads_only: bool,
+    pub sidebar_width: f32,
+    pub right_pane_width: f32,
+    pub dragging_splitter: Option<SplitterDrag>,
 
     // Right contextual split pane & server search state
     pub right_pane: RightPane,
@@ -643,6 +667,9 @@ impl SlackApp {
             channels_open: true,
             dms_open: true,
             dms_unreads_only: false,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            right_pane_width: DEFAULT_RIGHT_PANE_WIDTH,
+            dragging_splitter: None,
             right_pane: RightPane::None,
             search_query: String::new(),
             search_hits: Vec::new(),
@@ -3022,7 +3049,7 @@ impl SlackApp {
                 div()
                     .absolute()
                     .right(if self.right_pane != RightPane::None {
-                        px(428.0)
+                        px(self.right_pane_width + 28.0)
                     } else {
                         px(28.0)
                     })
@@ -3042,6 +3069,130 @@ impl SlackApp {
                         },
                     )),
             )
+    }
+
+    fn render_splitter(
+        &self,
+        id: &'static str,
+        kind: SplitterKind,
+        base_border: Hsla,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let is_dragging = self
+            .dragging_splitter
+            .is_some_and(|drag| drag.kind == kind);
+        let group_name = match kind {
+            SplitterKind::Sidebar => "splitter-sidebar",
+            SplitterKind::RightPane => "splitter-right",
+        };
+
+        div()
+            .relative()
+            .w(px(1.0))
+            .h_full()
+            .flex_none()
+            .bg(if is_dragging {
+                t.link_blue
+            } else {
+                base_border
+            })
+            .child(
+                div()
+                    .id(id)
+                    .group(group_name)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-3.0))
+                    .w(px(7.0))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .flex()
+                    .justify_center()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            if ev.click_count >= 2 {
+                                match kind {
+                                    SplitterKind::Sidebar => {
+                                        this.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                                    }
+                                    SplitterKind::RightPane => {
+                                        this.right_pane_width = DEFAULT_RIGHT_PANE_WIDTH;
+                                    }
+                                }
+                                this.dragging_splitter = None;
+                            } else {
+                                let start_width = match kind {
+                                    SplitterKind::Sidebar => this.sidebar_width,
+                                    SplitterKind::RightPane => this.right_pane_width,
+                                };
+                                this.dragging_splitter = Some(SplitterDrag {
+                                    kind,
+                                    start_x: f32::from(ev.position.x),
+                                    start_width,
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w(px(3.0))
+                            .h_full()
+                            .bg(if is_dragging {
+                                t.link_blue
+                            } else {
+                                rgba(0x00000000).into()
+                            })
+                            .group_hover(group_name, |s| s.bg(t.link_blue)),
+                    ),
+            )
+    }
+
+    fn handle_splitter_drag(
+        &mut self,
+        ev: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.dragging_splitter else {
+            return;
+        };
+        if !ev.dragging() {
+            self.dragging_splitter = None;
+            cx.notify();
+            return;
+        }
+        let win_w = f32::from(window.viewport_size().width);
+        let dx = f32::from(ev.position.x) - drag.start_x;
+        let rail_w = 70.0;
+        let right_w = if self.right_pane != RightPane::None {
+            self.right_pane_width
+        } else {
+            0.0
+        };
+        match drag.kind {
+            SplitterKind::Sidebar => {
+                let max_w = (win_w - rail_w - right_w - MIN_CENTER_STAGE_WIDTH)
+                    .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+                let next = (drag.start_width + dx).clamp(MIN_SIDEBAR_WIDTH, max_w);
+                if (next - self.sidebar_width).abs() >= 0.5 {
+                    self.sidebar_width = next;
+                    cx.notify();
+                }
+            }
+            SplitterKind::RightPane => {
+                let max_w = (win_w - rail_w - self.sidebar_width - MIN_CENTER_STAGE_WIDTH)
+                    .clamp(MIN_RIGHT_PANE_WIDTH, MAX_RIGHT_PANE_WIDTH);
+                let next = (drag.start_width - dx).clamp(MIN_RIGHT_PANE_WIDTH, max_w);
+                if (next - self.right_pane_width).abs() >= 0.5 {
+                    self.right_pane_width = next;
+                    cx.notify();
+                }
+            }
+        }
     }
 
     fn record_frame_timing(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
@@ -3082,6 +3233,18 @@ impl Render for SlackApp {
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_global_key))
+            .on_mouse_move(cx.listener(Self::handle_splitter_drag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.dragging_splitter.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .when(self.dragging_splitter.is_some(), |d| {
+                d.cursor(CursorStyle::ResizeLeftRight)
+            })
             .size_full()
             .relative()
             .flex()
@@ -3115,11 +3278,24 @@ impl Render for SlackApp {
                             .flex_row()
                             // Conversation sidebar
                             .child(self.render_sidebar(cx))
+                            // Draggable Sidebar <-> Center Stage splitter (double-click to reset)
+                            .child(self.render_splitter(
+                                "sidebar-splitter",
+                                SplitterKind::Sidebar,
+                                t.sidebar_border,
+                                cx,
+                            ))
                             // Center stage (Channel feed / Activity / Threads / Drafts)
                             .child(center)
-                            // Optional right contextual pane (Thread / Canvas / Server Search)
+                            // Optional draggable Right Pane splitter + contextual pane
                             .when(self.right_pane != RightPane::None, |d| {
-                                d.child(self.render_right_pane(cx))
+                                d.child(self.render_splitter(
+                                    "right-pane-splitter",
+                                    SplitterKind::RightPane,
+                                    t.border_subtle,
+                                    cx,
+                                ))
+                                .child(self.render_right_pane(cx))
                             }),
                     ),
             )

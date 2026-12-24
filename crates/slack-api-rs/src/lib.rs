@@ -1,8 +1,15 @@
 pub mod auth;
 pub mod client;
+pub mod files;
 pub mod models;
 pub mod oauth;
 
 pub use auth::{SlackCredentials, SlackTokenMode};
 pub use client::SlackApiClient;
+pub use files::{
+    CompleteUploadFile, CompleteUploadResponse, DEFAULT_MAX_THUMB_BYTES, ParsedBlockCard,
+    ParsedUnfurl, UploadUrlExternalResponse, build_complete_upload_payload,
+    encode_upload_url_external_form, guess_mime_type, parse_block_cards,
+    parse_message_unfurls_and_blocks, parse_unfurls,
+};
 pub use models::*;

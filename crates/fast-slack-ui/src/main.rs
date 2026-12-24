@@ -5,6 +5,7 @@ mod components;
 mod composer;
 mod emoji_picker;
 mod markdown;
+mod media_viewer;
 mod message_feed;
 mod quick_switcher;
 mod rail;
@@ -13,6 +14,7 @@ mod sidebar;
 mod text_input;
 mod theme;
 mod top_bar;
+mod unfurl;
 
 use app::SlackApp;
 use assets::SlackAssets;

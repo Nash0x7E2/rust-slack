@@ -212,10 +212,12 @@ impl SlackApp {
             .justify_between()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_2()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .min_w_0()
                     // Star toggle on the FAR LEFT before title (exact match to Slack 4.53!)
                     .when_some(ch, |d, c| {
                         d.child(
@@ -236,6 +238,7 @@ impl SlackApp {
                                 },
                                 t.surface_hover,
                             )
+                            .flex_none()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_active_channel_star(cx);
                             })),
@@ -244,7 +247,8 @@ impl SlackApp {
                     .child(
                         div()
                             .id("header-channel-title-btn")
-                            .min_w_0()
+                            .flex_none()
+                            .max_w(px(240.0))
                             .px_1p5()
                             .py_0p5()
                             .rounded(px(6.0))
@@ -260,10 +264,12 @@ impl SlackApp {
                                 Some(c) => match c.kind {
                                     ChannelKind::Public => {
                                         mono_icon("icons/hash.svg", 16.0, t.text_primary)
+                                            .flex_none()
                                             .into_any_element()
                                     }
                                     ChannelKind::Private => {
                                         mono_icon("icons/lock.svg", 15.0, t.text_primary)
+                                            .flex_none()
                                             .into_any_element()
                                     }
                                     ChannelKind::Dm => {
@@ -276,6 +282,7 @@ impl SlackApp {
                                                 5.0,
                                                 10.0,
                                             )
+                                            .flex_none()
                                             .relative()
                                             .child(
                                                 div()
@@ -317,7 +324,10 @@ impl SlackApp {
                                     }),
                             )
                             .when(!is_dm, |d| {
-                                d.child(mono_icon("icons/chevron-down.svg", 12.0, t.text_muted))
+                                d.child(
+                                    mono_icon("icons/chevron-down.svg", 12.0, t.text_muted)
+                                        .flex_none(),
+                                )
                             }),
                     )
                     .when_some(
@@ -325,6 +335,8 @@ impl SlackApp {
                         |d, c| {
                             d.child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .ml_1()
                                     .text_size(px(13.0))
                                     .text_color(t.text_muted)
@@ -337,6 +349,7 @@ impl SlackApp {
             // Right: Clean borderless Slack 4.53 actions (overlapping avatars+count on channels only, 🔔, 🔍, ⋮)
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap_1p5()

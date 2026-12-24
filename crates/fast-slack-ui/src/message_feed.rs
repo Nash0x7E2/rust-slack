@@ -247,8 +247,9 @@ impl SlackApp {
                     .child(
                         div()
                             .id("header-channel-title-btn")
-                            .flex_none()
-                            .max_w(px(240.0))
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .px_1p5()
                             .py_0p5()
                             .rounded(px(6.0))
@@ -329,21 +330,6 @@ impl SlackApp {
                                         .flex_none(),
                                 )
                             }),
-                    )
-                    .when_some(
-                        ch.filter(|c| !c.topic.is_empty() && c.kind != ChannelKind::Dm),
-                        |d, c| {
-                            d.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .ml_1()
-                                    .text_size(px(13.0))
-                                    .text_color(t.text_muted)
-                                    .truncate()
-                                    .child(c.topic.clone()),
-                            )
-                        },
                     ),
             )
             // Right: Clean borderless Slack 4.53 actions (overlapping avatars+count on channels only, 🔔, 🔍, ⋮)
